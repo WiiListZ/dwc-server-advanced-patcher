@@ -29,12 +29,34 @@ FetchContent_MakeAvailable(glfw imgui)
 
 find_package(OpenGL REQUIRED)
 
+# The fonts and icons (assets/fonts, made by tools/generate_fonts.py) become
+# part of the program, so it looks the same everywhere and stays one file.
+set(FONTS_HEADER "${CMAKE_BINARY_DIR}/generated/fonts_data.hpp")
+set(FONTS_CODE "#pragma once\n\nnamespace fonts_data\n{\n")
+foreach(font Geist-Regular Geist-SemiBold GeistMono-Regular Lucide)
+  set(FONT_FILE "${CMAKE_CURRENT_SOURCE_DIR}/assets/fonts/${font}.ttf")
+  set_property(DIRECTORY APPEND PROPERTY CMAKE_CONFIGURE_DEPENDS "${FONT_FILE}")
+  file(READ "${FONT_FILE}" FONT_HEX HEX)
+  string(REGEX REPLACE "([0-9a-f][0-9a-f])" "0x\\1," FONT_BYTES "${FONT_HEX}")
+  string(REPLACE "-" "" FONT_NAME "${font}")
+  string(APPEND FONTS_CODE "inline constexpr unsigned char k${FONT_NAME}[] = {${FONT_BYTES}};\n")
+endforeach()
+string(APPEND FONTS_CODE "}\n")
+file(CONFIGURE OUTPUT "${FONTS_HEADER}" CONTENT "@FONTS_CODE@" @ONLY)
+
 add_executable(dwc-patcher-gui
   src/main.cpp
   src/app.cpp
+  src/pages.cpp
+  src/ui.cpp
+  src/markdown.cpp
+  src/markdown_view.cpp
   src/build_domain.cpp
+  src/json.cpp
   src/process.cpp
   src/platform.cpp
+  src/self_update.cpp
+  src/sha256.cpp
   src/source_install.cpp
   src/update_checker.cpp
   ${imgui_SOURCE_DIR}/imgui.cpp
@@ -44,7 +66,7 @@ add_executable(dwc-patcher-gui
   ${imgui_SOURCE_DIR}/misc/cpp/imgui_stdlib.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_glfw.cpp
   ${imgui_SOURCE_DIR}/backends/imgui_impl_opengl3.cpp)
-target_include_directories(dwc-patcher-gui PRIVATE src ${imgui_SOURCE_DIR})
+target_include_directories(dwc-patcher-gui PRIVATE src "${CMAKE_BINARY_DIR}/generated" ${imgui_SOURCE_DIR})
 target_link_libraries(dwc-patcher-gui PRIVATE glfw OpenGL::GL)
 
 if(WIN32)
@@ -85,6 +107,7 @@ if(BUILD_TESTING)
   add_executable(update-checker-test
     tests/update_checker_test.cpp
     src/update_checker.cpp
+    src/json.cpp
     src/process.cpp
     src/platform.cpp)
   target_include_directories(update-checker-test PRIVATE src)
@@ -96,6 +119,31 @@ if(BUILD_TESTING)
     target_link_libraries(update-checker-test PRIVATE Threads::Threads)
   endif()
   add_test(NAME update-checker COMMAND update-checker-test)
+
+  add_executable(self-update-test
+    tests/self_update_test.cpp
+    src/self_update.cpp
+    src/sha256.cpp
+    src/update_checker.cpp
+    src/json.cpp
+    src/process.cpp
+    src/platform.cpp)
+  target_include_directories(self-update-test PRIVATE src)
+  if(MSVC)
+    target_compile_options(self-update-test PRIVATE /utf-8)
+    target_compile_definitions(self-update-test PRIVATE _CRT_SECURE_NO_WARNINGS UNICODE _UNICODE)
+  endif()
+  if(UNIX AND NOT APPLE)
+    target_link_libraries(self-update-test PRIVATE Threads::Threads)
+  endif()
+  add_test(NAME self-update COMMAND self-update-test)
+
+  add_executable(markdown-test tests/markdown_test.cpp src/markdown.cpp)
+  target_include_directories(markdown-test PRIVATE src)
+  if(MSVC)
+    target_compile_options(markdown-test PRIVATE /utf-8)
+  endif()
+  add_test(NAME markdown COMMAND markdown-test)
 
   add_executable(game-titles-test tests/game_titles_test.cpp)
   target_include_directories(game-titles-test PRIVATE src)

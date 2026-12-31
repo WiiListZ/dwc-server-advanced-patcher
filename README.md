@@ -64,7 +64,7 @@ Based on upstream payload **0.3.1** ([`0d9d7a6`](https://github.com/WiiLink24/wf
 - `misc/generate-key.py` works with Python versions that need an explicit byte order.
 - `exploit/make-sbcm-patch.py` no longer crashes with a game filter (`-gRMCP`), and also accepts a full title ID (`-gRMCPD00`).
 - `.gitattributes` keeps `*.sh` with Unix line endings, so `make.sh` runs in bash even when cloned on Windows.
-- A desktop GUI in `gui/` (see [Patcher GUI](#patcher-gui)).
+- A desktop program in `gui/` that builds and installs the patches step by step and updates itself from GitHub (see [Patcher GUI](#patcher-gui)).
 - WiiLink's CI workflows and release settings are removed.
 
 Upstream sometimes adds more security patches. Merge [WiiLink24/wfc-patcher-wii](https://github.com/WiiLink24/wfc-patcher-wii) regularly so your players keep them:
@@ -77,41 +77,57 @@ git merge upstream/main
 
 ## Patcher GUI
 
-`gui/` contains a desktop program, written in C++ with [Dear ImGui](https://github.com/ocornut/imgui), that does everything on this page step by step: it checks the tools, builds the patches with `make.sh` and installs them into a dwc-server-advanced server. It runs the real `make.sh` (through WSL or MSYS2 on Windows, bash on Linux and macOS), so the result is the same as building by hand, and shows its output live.
+A desktop program for Windows, Linux and macOS that does everything on this page for you: it checks the tools, builds the patches, puts them on your server and gives you the Gecko code. No commands to type.
 
-![Build page of the patcher GUI](gui/screenshots/build.png)
+![The Build page of the patcher GUI](gui/screenshots/build.png)
 
-| Step | What it does |
+### Getting started
+
+1. Download the program for your system from the [latest release](https://github.com/WiiListZ/dwc-server-advanced-patcher/releases/latest) and put it in a folder of its own.
+2. Open it and follow the six steps on the left. The button at the bottom right is always the next thing to do. When it cannot be used yet, the text beside it says what is missing.
+
+| Step | What you do there |
 |---|---|
-| **1 Requirements** | Creates the patcher folder by downloading the v1.0.6 source archive into the chosen folder, including the GUI's own folder if selected. Existing files are preserved. Checks the shell, devkitPPC, Python 3.11+ with `cryptography` and curl, and says how to install what is missing. Finds `make.sh` checked out with Windows line endings and fixes it. |
-| **2 Server** | The domain built into the patch, a test that `nas.<domain>/w0` and `/w1` answer, local `hosts` entries to copy when using `localhost`, and the server folder (the one with `config.yml`). HTTPS certificates are created in the server panel. |
-| **3 Signing key** | Shows whether the key pair exists and matches the build, and generates a new one after a warning. |
-| **4 Build** | Choose payloads, stage 1, Gecko codes and the SBCM exploit, the number of jobs and an optional game filter (`RMC`, `RMCP`, …). If the configured domain differs from the old build, the patcher cleans old output and requires a complete rebuild while preserving the signing key. Shows the exact `make.sh` command, its output, and can cancel. |
-| **5 Install** | Checks that stage 1 and every generated Gecko code contain the configured domain, then copies `dist/` into the server's `payload/`, creates `payload/stage1v1.bin` for Gecko patches that request `/w1`, and copies `exploit/sbcm/*.bin` into `payload/sbcm/`. For a server on another machine, upload these files in its panel (**Server → Files**). |
-| **6 Gecko codes** | Lists generated codes by game title, region and ID; searches all three, shows the domain built into each code, and copies the selected code for Dolphin or another cheat manager. After rebuilding, remove or disable the old code in Dolphin and enable the newly copied one. Game titles are available offline from a bundled [GameTDB](https://www.gametdb.com/Wii/Downloads) catalog. |
+| **1 Requirements** | Click **Download patcher files** to get the source of the patches, or choose the folder where you cloned this repository. The page lists the tools the build needs and has a button to fix each one that is missing. |
+| **2 Server** | Enter your domain. **Test connection** checks the DNS name, port 80 and the files the games ask for. Then say where the server runs: on this computer, or on another one. |
+| **3 Signing key** | Nothing: the first build makes the key. You can replace it here if someone else got hold of it. |
+| **4 Build** | Choose **All games**, **Mario Kart Wii** or a single title, and click **Build**. The page shows how far it is. If it fails, it shows the first error. |
+| **5 Install** | Click **Install** to copy the patches into the `payload/` folder of your server. For a server on another computer, **Save files** makes a folder to upload in its panel, under **Server → Files**. |
+| **6 Gecko codes** | Search your game by title, region or ID, and copy its code into Dolphin or your cheat manager. |
 
-To set up a release binary without cloning the repository, open **Requirements** and click **Download patcher here**. The default destination is a `dwc-server-advanced-patcher` folder beside the program. You can type another path, use **Browse...**, or click **Use program folder** to put the source alongside the executable. The GUI downloads the v1.0.6 source archive using `curl` and extracts it using `tar`; both tools must be available on the machine. It accepts an existing folder containing unrelated files, but stops if a patcher source file would be overwritten. If you already cloned the repository, select that folder and continue without downloading.
-
-The application window can be resized. Drag the dividers beside the navigation menu and Gecko code list, or above the task output, to give each panel more room. The signing-key confirmation window can also be resized.
-
-For a server on the same PC, `localhost` by itself is not enough: the patch connects to names such as `nas.localhost` and `gs.localhost`. Windows may not resolve them until they are mapped to `127.0.0.1` in the hosts file. The Server step has **Copy local hosts entries**; paste these into the Windows hosts file with administrator rights. A successful `curl http://nas.localhost/w1` does not prove that Windows or Dolphin can resolve the name; check `ping nas.localhost` or `Resolve-DnsName nas.localhost` too. A bare IP also becomes a prefixed name (`nas.<IP>`). For a LAN server, use a local DNS name such as `wfc.home.arpa` and map `nas.wfc.home.arpa`, `gpcm.gs.wfc.home.arpa`, and the other hostnames to the server's LAN IP. The **Test the server** button checks operating-system name resolution, port 80, `/w0` and `/w1`. The Gecko patch requests `/w1`; the GUI Install step creates its file. See the server's [local setup guide](https://github.com/WiiListZ/dwc-server-advanced/blob/main/docs/LOCAL_SETUP.md) for the Windows hosts entries and [hostname list](https://github.com/WiiListZ/dwc-server-advanced/blob/main/docs/HOSTNAMES.md) for DNS overrides.
-
-The patcher checks GitHub releases when it starts, every six hours while open, and when **Check for updates** is clicked. It shows a notice for newer versions and opens the release page for download. It does not replace a running executable automatically; settings and the patcher source folder remain in place.
-
-For HTTPS certificates, open the server panel at **Server → Settings → HTTPS**. Save changes there, click **Generate certificate files**, then restart the server. The server also creates missing files on startup. See the server's [HTTPS certificate guide](https://github.com/WiiListZ/dwc-server-advanced/blob/main/docs/HTTPS_CERTIFICATES.md).
+A step with a green check is done. A yellow or red mark says what needs attention, for example *Build again* after you changed the domain.
 
 | | |
 |---|---|
-| ![Requirements](gui/screenshots/requirements.png) | ![Install](gui/screenshots/install.png) |
-| ![Signing key](gui/screenshots/keys.png) | ![Gecko codes](gui/screenshots/gecko.png) |
+| ![Requirements](gui/screenshots/requirements.png) | ![Server](gui/screenshots/server.png) |
+| ![Signing key](gui/screenshots/keys.png) | ![Install](gui/screenshots/install.png) |
+| ![Gecko codes](gui/screenshots/gecko.png) | ![Updates](gui/screenshots/updates.png) |
 
-Settings are saved in `patcher-gui.ini` next to the program.
+### Updates
+
+**Updates**, at the bottom left, looks for new releases on GitHub when the program starts and every six hours. It shows the release notes and installs the new version from there. There are two parts, in this order:
+
+1. **The program.** Click **Update now**, then **Restart now**. The download is compared with the `checksums.txt` of the release, and the program is only replaced when it matches.
+2. **The patcher files** the patches are built from. Click **Update files**. Your signing key and settings stay. Files that change are first copied to `backup/v<old version>/`, so your own changes are not lost. A folder cloned with Git is updated with `git pull` instead.
+
+Then build and install the patches again. If the release notes say that the Gecko codes changed, copy the new one and delete the old one in Dolphin.
+
+> [!NOTE]
+> Version 1.0.6 and older cannot update themselves. Download the new program once by hand and put it in place of the old one: it keeps using the same settings.
+
+### Good to know
+
+- **It runs the real `make.sh`**, through WSL or MSYS2 on Windows and bash on Linux and macOS, so the result is the same as building by hand. The Build page shows the exact command, and **Show output** what it prints.
+- **The first download** of the patcher files needs `curl` and `tar`, which Windows 10 and newer, macOS and most Linux systems have. It never overwrites a file that is already in the folder.
+- **After changing the domain** the next build starts from scratch and keeps your signing key. The Install step refuses patches that were built for another domain.
+- **A server on the same PC.** `localhost` alone is not enough, because the games look for names such as `nas.localhost` and `gpcm.gs.localhost`. The Server page has a **Copy hosts entries** button; paste them into the hosts file with administrator rights. See the server's [local setup guide](https://github.com/WiiListZ/dwc-server-advanced/blob/main/docs/LOCAL_SETUP.md).
+- **A server in your network.** Use a name such as `wfc.home.arpa` and point it to the server's address, together with the [names under it](https://github.com/WiiListZ/dwc-server-advanced/blob/main/docs/HOSTNAMES.md). An IP address does not work, because the games put `nas.` in front of it.
+- **HTTPS certificates** are made by the server, in **Server → Settings → HTTPS** of its panel. See the [HTTPS certificate guide](https://github.com/WiiListZ/dwc-server-advanced/blob/main/docs/HTTPS_CERTIFICATES.md).
+- **Settings** are saved in `patcher-gui.ini` next to the program. Game titles come from a bundled [GameTDB](https://www.gametdb.com/Wii/Downloads) catalog and work offline.
 
 ### Building the GUI
 
-Prebuilt binaries for Windows, Linux and macOS are attached to each [release](https://github.com/WiiListZ/dwc-server-advanced-patcher/releases). To build it yourself:
-
-The libraries (Dear ImGui 1.91.8 and GLFW 3.4) are downloaded by CMake, with fixed checksums.
+You only need this to change the program: every [release](https://github.com/WiiListZ/dwc-server-advanced-patcher/releases) has ready-made ones. It is written in C++ with [Dear ImGui](https://github.com/ocornut/imgui). CMake downloads the libraries (Dear ImGui 1.91.8 and GLFW 3.4) with fixed checksums.
 
 **Windows** (Visual Studio 2022 or newer with *Desktop development with C++*):
 
@@ -126,13 +142,18 @@ It produces `gui\build\dwc-patcher-gui.exe`, a single program without extra DLLs
 ```sh
 cmake -S gui -B gui/build -DCMAKE_BUILD_TYPE=Release
 cmake --build gui/build
+ctest --test-dir gui/build
 ./gui/build/dwc-patcher-gui
 ```
 
 Command line options:
-- `--page <requirements|server|keys|build|install|gecko>` opens a page;
-- `--run` starts that page's main action (build, server test or install);
+
+- `--page <requirements|server|keys|build|install|gecko|updates>` opens a page;
+- `--run` starts that page's main action (server test, build, install or update);
+- `--scale <number>` sets the size of the interface, for example `1.5`, instead of the one of your display;
 - `--screenshot <file.bmp>` saves the window to a file and exits, without showing the window.
+
+The fonts in `gui/assets/fonts/` are [Geist](https://github.com/vercel/geist-font) (SIL Open Font License) and icons from [Lucide](https://lucide.dev) (ISC License). `gui/tools/generate_fonts.py` makes the reduced files from the original ones.
 
 ## Requirements
 
@@ -143,6 +164,8 @@ Command line options:
 On Windows, build from WSL or the devkitPro MSYS2 shell.
 
 ## Building
+
+The [Patcher GUI](#patcher-gui) does this for you. By hand:
 
 ```sh
 git clone https://github.com/WiiListZ/dwc-server-advanced-patcher

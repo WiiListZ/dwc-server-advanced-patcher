@@ -4,8 +4,10 @@
 #include <string>
 
 struct ReleaseInfo {
-    std::string version;
+    std::string version; // the tag, for example v1.0.7
     std::string url;
+    std::string notes;   // Markdown
+    std::string date;    // for example 16 October 2026, may be empty
 };
 
 struct UpdateCheckResult {

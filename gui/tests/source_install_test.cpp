@@ -64,6 +64,62 @@ int main()
         std::cerr << "An existing file was overwritten\n";
         return 1;
     }
+
+    // An update replaces the patcher files, but not what belongs to the user.
+    fs::path newer = temp / "newer-root";
+    fs::create_directories(newer / "gui" / "src");
+    fs::create_directories(newer / "include");
+    fs::create_directories(newer / "patch");
+    writeFile(newer / "make.sh", "#!/bin/bash\n# newer\n");
+    writeFile(newer / "gamedefs.csv", "game,definition\n");
+    writeFile(newer / "patch" / "sample.txt", "newer sample\n");
+    writeFile(newer / "patch" / "added.txt", "added\n");
+    writeFile(newer / "include" / "wwfcPayloadPublicKey.hpp", "key of the repository\n");
+    writeFile(newer / "gui" / "src" / "version.hpp", "inline constexpr char kPatcherVersion[] = \"2.1.0\";\n");
+    fs::path newArchive = temp / "newer.tar.gz";
+    if (runCapture({tar, "-czf", pathToUtf8(newArchive), "-C", pathToUtf8(temp), "newer-root"}, temp).exitCode != 0) {
+        std::cerr << "Cannot create the newer archive\n";
+        return 1;
+    }
+    std::string newUrl = newArchive.generic_string();
+#ifdef _WIN32
+    newUrl = "file:///" + newUrl;
+#else
+    newUrl = "file://" + newUrl;
+#endif
+    for (const char* folder : {"include", "misc", "dist", "gui/src"}) fs::create_directories(fresh / folder);
+    writeFile(fresh / "include" / "wwfcPayloadPublicKey.hpp", "key of the user\n");
+    writeFile(fresh / "misc" / "private-key-OUT.pem", "secret\n");
+    writeFile(fresh / "dist" / "stage1.bin", "build\n");
+    writeFile(fresh / "gui" / "src" / "version.hpp", "inline constexpr char kPatcherVersion[] = \"2.0.0\";\n");
+    if (patcherSourceVersion(fresh) != "2.0.0" || !patcherSourceVersion(temp).empty()) {
+        std::cerr << "The version of the patcher files is wrong\n";
+        return 1;
+    }
+    SourceInstallResult updated = updatePatcherSource(fresh, newUrl);
+    if (!updated.ok || patcherSourceVersion(fresh) != "2.1.0" || readFile(fresh / "patch" / "sample.txt") != "newer sample\n" ||
+        readFile(fresh / "patch" / "added.txt") != "added\n") {
+        std::cerr << "The update failed: " << updated.message << "\n";
+        return 1;
+    }
+    if (readFile(fresh / "include" / "wwfcPayloadPublicKey.hpp") != "key of the user\n" ||
+        readFile(fresh / "misc" / "private-key-OUT.pem") != "secret\n" || readFile(fresh / "dist" / "stage1.bin") != "build\n") {
+        std::cerr << "The update changed files of the user\n";
+        return 1;
+    }
+    if (readFile(fresh / "backup" / "v2.0.0" / "patch" / "sample.txt") != "sample\n" ||
+        fs::exists(fresh / "backup" / "v2.0.0" / "gamedefs.csv") || fs::exists(fresh / "backup" / "v2.0.0" / "patch" / "added.txt")) {
+        std::cerr << "The backup is wrong\n";
+        return 1;
+    }
+    if (!updatePatcherSource(fresh, newUrl).ok || fs::exists(fresh / "backup" / "v2.1.0")) {
+        std::cerr << "A second update changed something\n";
+        return 1;
+    }
+    if (updatePatcherSource(fresh, url + ".missing").ok || updatePatcherSource(temp, newUrl).ok || patcherSourceVersion(fresh) != "2.1.0") {
+        std::cerr << "A failed update was not noticed\n";
+        return 1;
+    }
     fs::remove_all(temp, error);
     return 0;
 }

@@ -9,13 +9,9 @@
 #include "game_titles.hpp"
 #include "version.hpp"
 
-#include "imgui.h"
-#include "misc/cpp/imgui_stdlib.h"
-
 #include <algorithm>
 #include <cctype>
 #include <cstdio>
-#include <fstream>
 #include <sstream>
 
 #ifdef _WIN32
@@ -29,12 +25,6 @@ namespace fs = std::filesystem;
 
 namespace
 {
-
-const ImVec4 colorOk{0.30f, 0.80f, 0.45f, 1.0f};
-const ImVec4 colorBad{0.95f, 0.38f, 0.38f, 1.0f};
-const ImVec4 colorWarn{0.98f, 0.72f, 0.25f, 1.0f};
-const ImVec4 colorMuted{0.60f, 0.63f, 0.68f, 1.0f};
-const ImVec4 colorAccent{0.0f, 0.63f, 0.90f, 1.0f};
 
 std::string trim(std::string text)
 {
@@ -63,72 +53,6 @@ std::string stripAnsi(const std::string& text)
         out += text[i];
     }
     return out;
-}
-
-void statusLine(bool ok, const char* label, const std::string& detail, const char* fix = nullptr)
-{
-    ImGui::TextColored(ok ? colorOk : colorBad, ok ? "  OK  " : "  --  ");
-    ImGui::SameLine();
-    ImGui::TextUnformatted(label);
-    if (!detail.empty()) {
-        ImGui::SameLine();
-        ImGui::TextColored(colorMuted, "%s", detail.c_str());
-    }
-    if (!ok && fix) {
-        ImGui::Indent(56);
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(colorWarn, "%s", fix);
-        ImGui::PopTextWrapPos();
-        ImGui::Unindent(56);
-    }
-}
-
-bool primaryButton(const char* label, bool enabled = true)
-{
-    ImGui::BeginDisabled(!enabled);
-    ImGui::PushStyleColor(ImGuiCol_Button, colorAccent);
-    ImGui::PushStyleColor(ImGuiCol_ButtonHovered, ImVec4(0.10f, 0.70f, 0.95f, 1.0f));
-    ImGui::PushStyleColor(ImGuiCol_ButtonActive, ImVec4(0.0f, 0.52f, 0.78f, 1.0f));
-    bool clicked = ImGui::Button(label);
-    ImGui::PopStyleColor(3);
-    ImGui::EndDisabled();
-    return clicked;
-}
-
-const char* regionName(char region)
-{
-    switch (region) {
-    case 'E':
-        return "USA";
-    case 'P':
-        return "Europe";
-    case 'J':
-        return "Japan";
-    case 'K':
-        return "Korea";
-    case 'W':
-        return "Taiwan";
-    case 'C':
-        return "China";
-    default:
-        return "";
-    }
-}
-
-std::string_view gameTitle(const std::string& code)
-{
-    if (code.size() < 5) return {};
-    const std::string_view variant(code.data(), 5);
-    const auto it = std::lower_bound(std::begin(kGameTitles), std::end(kGameTitles), variant,
-                                     [](const auto& item, std::string_view value) { return item.first < value; });
-    return it != std::end(kGameTitles) && it->first == variant ? it->second : std::string_view{};
-}
-
-std::string asciiLower(std::string value)
-{
-    std::transform(value.begin(), value.end(), value.begin(),
-                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
-    return value;
 }
 
 bool sameFileContent(const fs::path& a, const fs::path& b)
@@ -202,6 +126,42 @@ HttpProbe probeHttp(const std::string& url)
 
 } // namespace
 
+const char* regionName(const std::string& code)
+{
+    switch (code.size() >= 4 ? code[3] : '\0') {
+    case 'E':
+        return "USA";
+    case 'P':
+        return "Europe";
+    case 'J':
+        return "Japan";
+    case 'K':
+        return "Korea";
+    case 'W':
+        return "Taiwan";
+    case 'C':
+        return "China";
+    default:
+        return "";
+    }
+}
+
+std::string gameTitle(const std::string& code)
+{
+    if (code.size() < 5) return {};
+    const std::string_view variant(code.data(), 5);
+    const auto it = std::lower_bound(std::begin(kGameTitles), std::end(kGameTitles), variant,
+                                     [](const auto& item, std::string_view value) { return item.first < value; });
+    return it != std::end(kGameTitles) && it->first == variant ? std::string(it->second) : std::string();
+}
+
+std::string asciiLower(std::string value)
+{
+    std::transform(value.begin(), value.end(), value.begin(),
+                   [](unsigned char c) { return static_cast<char>(std::tolower(c)); });
+    return value;
+}
+
 // ----- Settings -------------------------------------------------------------
 
 void Settings::load(const fs::path& file)
@@ -224,12 +184,14 @@ void Settings::load(const fs::path& file)
         else if (key == "shell") shell = value;
         else if (key == "domain") domain = value;
         else if (key == "serverDir") serverDir = value;
+        else if (key == "serverRemote") flag(serverRemote);
         else if (key == "jobs") jobs = std::clamp(std::atoi(value.c_str()), 1, 64);
         else if (key == "buildPayload") flag(buildPayload);
         else if (key == "buildStage1") flag(buildStage1);
         else if (key == "buildPatch") flag(buildPatch);
         else if (key == "buildExploit") flag(buildExploit);
         else if (key == "clean") flag(clean);
+        else if (key == "rebuild") flag(rebuild);
         else if (key == "gameFilter") gameFilter = value;
     }
 }
@@ -242,12 +204,14 @@ void Settings::save(const fs::path& file) const
     out << "shell=" << shell << "\n";
     out << "domain=" << domain << "\n";
     out << "serverDir=" << serverDir << "\n";
+    out << "serverRemote=" << serverRemote << "\n";
     out << "jobs=" << jobs << "\n";
     out << "buildPayload=" << buildPayload << "\n";
     out << "buildStage1=" << buildStage1 << "\n";
     out << "buildPatch=" << buildPatch << "\n";
     out << "buildExploit=" << buildExploit << "\n";
     out << "clean=" << clean << "\n";
+    out << "rebuild=" << rebuild << "\n";
     out << "gameFilter=" << gameFilter << "\n";
     writeFile(file, out.str());
 }
@@ -256,6 +220,8 @@ void Settings::save(const fs::path& file) const
 
 App::App()
 {
+    m_program = executablePath();
+    removeOldProgram(m_program);
     m_settingsFile = executableDir() / "patcher-gui.ini";
     m_settings.load(m_settingsFile);
     m_shells = availableShells();
@@ -268,8 +234,9 @@ App::App()
     }
     if (m_settings.shell.empty() && !m_shells.empty()) {
         m_settings.shell = m_shells.front().label;
+        m_shellsToTry = static_cast<int>(m_shells.size()) - 1;
     }
-    refreshGecko();
+    m_customGames = !m_settings.gameFilter.empty() && m_settings.gameFilter != "RMC";
     startCheck();
     startUpdateCheck();
 }
@@ -279,17 +246,10 @@ App::~App()
     if (m_task && m_task->running()) {
         m_task->kill();
     }
-    if (m_checkThread.joinable()) {
-        m_checkThread.join();
-    }
-    if (m_sourceThread.joinable()) {
-        m_sourceThread.join();
-    }
-    if (m_serverTestThread.joinable()) {
-        m_serverTestThread.join();
-    }
-    if (m_updateThread.joinable()) {
-        m_updateThread.join();
+    for (std::thread* thread : {&m_checkThread, &m_sourceThread, &m_serverTestThread, &m_updateThread, &m_programThread}) {
+        if (thread->joinable()) {
+            thread->join();
+        }
     }
     m_settings.save(m_settingsFile);
 }
@@ -354,6 +314,8 @@ std::string App::scriptPrelude() const
     std::string prelude = "#!/bin/bash\n";
     prelude += "if [ -z \"$DEVKITPRO\" ] && [ -d /opt/devkitpro ]; then export DEVKITPRO=/opt/devkitpro; fi\n";
     prelude += "if [ -z \"$DEVKITPPC\" ] && [ -d \"$DEVKITPRO/devkitPPC\" ]; then export DEVKITPPC=\"$DEVKITPRO/devkitPPC\"; fi\n";
+    // Python holds back what it prints to a pipe; the progress needs it live.
+    prelude += "export PYTHONUNBUFFERED=1\n";
     prelude += "if ! command -v python >/dev/null 2>&1 && command -v python3 >/dev/null 2>&1; then\n";
     prelude += "  shim=\"${TMPDIR:-/tmp}/dwc-patcher-gui\"; mkdir -p \"$shim\"\n";
     prelude += "  ln -sf \"$(command -v python3)\" \"$shim/python\"; export PATH=\"$shim:$PATH\"\n";
@@ -367,6 +329,9 @@ std::string App::scriptPrelude() const
 void App::appendLog(const std::string& line)
 {
     m_log.push_back(stripAnsi(line));
+    if (m_firstError.empty() && asciiLower(m_log.back()).find("error:") != std::string::npos) {
+        m_firstError = m_log.back().substr(0, 400);
+    }
     m_logScrollPending = true;
     if (m_log.size() > 20000) {
         m_log.erase(m_log.begin(), m_log.begin() + 5000);
@@ -395,8 +360,10 @@ void App::fixMakeScript()
         fixed += (*content)[i];
     }
     if (!writeFile(file, fixed)) {
-        appendLog("Cannot write " + pathToUtf8(file));
+        m_sourceOk = false;
+        m_sourceMessage = "Cannot write " + pathToUtf8(file);
     }
+    changed();
 }
 
 // ----- Environment check ------------------------------------------------------
@@ -411,9 +378,9 @@ void App::startCheck()
         m_requirements = {};
         m_requirements.checked = true;
 #ifdef _WIN32
-        m_requirements.shellError = "Neither WSL nor MSYS2 was found.";
+        m_requirements.shellError = "Install WSL (run \"wsl --install\" in a terminal opened as administrator) or the devkitPro installer, which brings MSYS2.";
 #else
-        m_requirements.shellError = "bash was not found.";
+        m_requirements.shellError = "Install bash.";
 #endif
         return;
     }
@@ -492,16 +459,28 @@ void App::pollCheck()
     req.cryptography = values["cryptography"];
     req.curl = values["curl"];
     m_requirements = req;
+    changed();
+
+    // On the first start, take the shell that has the tools.
+    if (m_shellsToTry > 0 && !req.ready()) {
+        --m_shellsToTry;
+        const size_t next = m_shells.size() - 1 - static_cast<size_t>(m_shellsToTry);
+        m_settings.shell = m_shells[next].label;
+        startCheck();
+    } else if (!req.ready() && m_shellsToTry == 0 && m_shells.size() > 1) {
+        // None has them all: stay with the recommended one.
+        m_shellsToTry = -1;
+        m_settings.shell = m_shells.front().label;
+        startCheck();
+    } else if (m_shellsToTry >= 0) {
+        m_shellsToTry = -1;
+        markDirty();
+    }
 }
 
-void App::startSourceInstall()
+void App::startSourceInstall(bool update)
 {
-    if (m_sourceInstalling || m_checking || m_task) {
-        return;
-    }
-    if (m_settings.repo.empty()) {
-        m_sourceMessage = "Choose a patcher folder first.";
-        m_sourceOk = false;
+    if (m_sourceInstalling || m_checking || m_task || m_settings.repo.empty()) {
         return;
     }
     if (m_sourceThread.joinable()) {
@@ -510,9 +489,10 @@ void App::startSourceInstall()
     const fs::path target = repoPath();
     m_sourceMessage.clear();
     m_sourceInstalling = true;
+    m_sourceUpdating = update;
     m_sourceDone = false;
-    m_sourceThread = std::thread([this, target] {
-        SourceInstallResult result = installPatcherSource(target);
+    m_sourceThread = std::thread([this, target, update] {
+        SourceInstallResult result = update ? updatePatcherSource(target) : installPatcherSource(target);
         std::lock_guard lock(m_sourceMutex);
         m_sourceResult = std::move(result);
         m_sourceDone = true;
@@ -524,23 +504,66 @@ void App::pollSourceInstall()
     if (!m_sourceInstalling) {
         return;
     }
-    SourceInstallResult result;
     {
         std::lock_guard lock(m_sourceMutex);
         if (!m_sourceDone) {
             return;
         }
-        result = m_sourceResult;
     }
     m_sourceThread.join();
     m_sourceInstalling = false;
-    m_sourceOk = result.ok;
-    m_sourceMessage = result.message;
-    appendLog(result.message);
-    if (result.ok) {
-        refreshGecko();
+    m_sourceOk = m_sourceResult.ok;
+    m_sourceMessage = m_sourceResult.message;
+    if (m_sourceOk) {
+        if (m_sourceUpdating && buildOutput().payloads > 0) {
+            m_settings.rebuild = true; // the last build is from the old files
+            markDirty();
+        }
         startCheck();
     }
+    m_titles.clear();
+    changed();
+}
+
+std::vector<App::Check> App::testServer(const std::string& domain)
+{
+    using ui::State;
+    const bool local = domain == "localhost";
+    const std::string host = local ? "127.0.0.1" : "nas." + domain;
+    std::vector<Check> checks;
+
+    const std::string missingHost = firstUnresolvedGameHost(domain);
+    if (missingHost.empty()) {
+        checks.push_back({State::Ok, "Game addresses", "All names under " + domain + " lead to a server."});
+    } else if (local) {
+        checks.push_back({State::Error, "Game addresses", missingHost + " is unknown to this computer. Copy the hosts entries above into the hosts file."});
+    } else {
+        checks.push_back({State::Error, "Game addresses", missingHost + " does not resolve. Point all game addresses to the IP of the server in your DNS."});
+    }
+
+    if (!missingHost.empty() && !local) {
+        checks.push_back({State::Idle, "Server", "Not tested: the address does not resolve."});
+        return checks;
+    }
+    const HttpProbe first = probeHttp("http://" + host + "/w1");
+    if (first.exitCode != 0) {
+        checks.push_back({State::Error, "Server", first.exitCode == 7
+                                                      ? "Nothing answers on port 80. Start the server and check the firewall."
+                                                      : "Port 80 cannot be reached. " + first.error});
+        return checks;
+    }
+    checks.push_back({State::Ok, "Server", "It answers on port 80."});
+
+    const HttpProbe second = probeHttp("http://" + host + "/w0");
+    if (first.status == "200" && second.status == "200") {
+        checks.push_back({State::Ok, "Patches", "Installed: games can load them from /w0 and /w1."});
+    } else if (first.status == "404" || second.status == "404") {
+        checks.push_back({State::Warning, "Patches", std::string("Not on the server yet (") + (first.status == "404" ? "/w1" : "/w0") +
+                                                         " is missing). This is normal before the Install step."});
+    } else {
+        checks.push_back({State::Warning, "Patches", "/w0 answered with HTTP " + second.status + ", /w1 with HTTP " + first.status + "."});
+    }
+    return checks;
 }
 
 void App::startServerTest()
@@ -553,64 +576,12 @@ void App::startServerTest()
     }
     const std::string domain = m_settings.domain;
     m_serverTest.clear();
-    m_serverTestOk = false;
     m_serverTesting = true;
     m_serverTestDone = false;
     m_serverTestThread = std::thread([this, domain] {
-        std::string message;
-        bool ok = false;
-        if (domain == "localhost") {
-            const HttpProbe server = probeHttp("http://127.0.0.1/");
-            if (server.exitCode != 0) {
-                message = "The server is not reachable at 127.0.0.1:80 from this computer. " + server.error;
-            } else {
-                message = "Server running at 127.0.0.1:80 (HTTP " + server.status + "). ";
-                const HttpProbe stage = probeHttp("http://127.0.0.1/w0");
-                if (stage.status == "404") {
-                    message += "/w0 is missing: build and install stage1.bin. ";
-                } else if (stage.status == "200") {
-                    message += "Stage 1 is installed. ";
-                } else {
-                    message += "/w0 returned HTTP " + stage.status + ". ";
-                }
-                const HttpProbe stageV1 = probeHttp("http://127.0.0.1/w1");
-                if (stageV1.status == "404") {
-                    message += "/w1 is missing: install stage1v1.bin. ";
-                }
-                const std::string missingHost = firstUnresolvedGameHost(domain);
-                if (!missingHost.empty()) {
-                    message += "The operating system cannot resolve " + missingHost + ". Map all game hostnames to 127.0.0.1 in the hosts file; curl alone can give a false positive.";
-                } else {
-                    const HttpProbe name = probeHttp("http://nas.localhost/w1");
-                    message += "nas.localhost resolves through Windows (HTTP " + name.status + ").";
-                    ok = name.exitCode == 0 && name.status == "200" && stage.status == "200" && stageV1.status == "200";
-                }
-            }
-        } else {
-            const std::string host = "nas." + domain;
-            const std::string missingHost = firstUnresolvedGameHost(domain);
-            if (!missingHost.empty()) {
-                message = missingHost + " does not resolve through the operating system. Point all game hostnames to the server IP.";
-            } else {
-                const HttpProbe response = probeHttp("http://" + host + "/w1");
-                if (response.exitCode == 7) {
-                    message = host + " resolves, but port 80 refuses the connection. Check the server address and firewall.";
-                } else if (response.exitCode != 0) {
-                    message = "Cannot reach " + host + ": " + response.error;
-                } else if (response.status == "200") {
-                    const HttpProbe stageV0 = probeHttp("http://" + host + "/w0");
-                    message = host + " serves /w1 (HTTP 200). /w0 returned HTTP " + stageV0.status + ".";
-                    ok = stageV0.status == "200";
-                } else if (response.status == "404") {
-                    message = host + " reaches the server, but /w1 is missing. Install stage1v1.bin.";
-                } else {
-                    message = host + " returned HTTP " + response.status + ".";
-                }
-            }
-        }
+        std::vector<Check> checks = testServer(domain);
         std::lock_guard lock(m_serverTestMutex);
-        m_serverTestResult = std::move(message);
-        m_serverTestResultOk = ok;
+        m_serverTestResult = std::move(checks);
         m_serverTestDone = true;
     });
 }
@@ -625,12 +596,10 @@ void App::pollServerTest()
         if (!m_serverTestDone) {
             return;
         }
-        m_serverTest = m_serverTestResult;
-        m_serverTestOk = m_serverTestResultOk;
+        m_serverTest = std::move(m_serverTestResult);
     }
     m_serverTestThread.join();
     m_serverTesting = false;
-    appendLog(m_serverTest);
 }
 
 void App::startUpdateCheck()
@@ -643,7 +612,7 @@ void App::startUpdateCheck()
     m_updateThread = std::thread([this] {
         UpdateCheckResult result = checkForUpdates(kPatcherVersion);
         std::lock_guard lock(m_updateMutex);
-        m_updateResult = std::move(result);
+        m_updateFresh = std::move(result);
         m_updateDone = true;
     });
 }
@@ -654,13 +623,45 @@ void App::pollUpdateCheck()
     {
         std::lock_guard lock(m_updateMutex);
         if (!m_updateDone) return;
-        if (m_updateResult.available && m_updateResult.release.version != m_lastNotifiedVersion) {
-            m_lastNotifiedVersion = m_updateResult.release.version;
-            m_updateNoticePending = true;
-        }
     }
     m_updateThread.join();
     m_updateChecking = false;
+    if (m_updateFresh.ok) {
+        m_update = std::move(m_updateFresh);
+        m_releaseNotes = markdown::parse(m_update.release.notes);
+    } else if (m_update.ok) {
+        m_update.error = m_updateFresh.error; // keep showing what is known
+    } else {
+        m_update = std::move(m_updateFresh);
+    }
+}
+
+void App::startProgramUpdate()
+{
+    if (m_programUpdating || m_programOk || !m_update.available || m_task || m_sourceInstalling) return;
+    if (m_programThread.joinable()) m_programThread.join();
+    m_programMessage.clear();
+    m_programUpdating = true;
+    m_programDone = false;
+    m_programThread = std::thread([this, tag = m_update.release.version, program = m_program] {
+        SelfUpdateResult result = installProgramUpdate(tag, program);
+        std::lock_guard lock(m_programMutex);
+        m_programResult = std::move(result);
+        m_programDone = true;
+    });
+}
+
+void App::pollProgramUpdate()
+{
+    if (!m_programUpdating) return;
+    {
+        std::lock_guard lock(m_programMutex);
+        if (!m_programDone) return;
+    }
+    m_programThread.join();
+    m_programUpdating = false;
+    m_programOk = m_programResult.ok;
+    m_programMessage = m_programResult.message;
 }
 
 // ----- Tasks ------------------------------------------------------------------
@@ -684,7 +685,12 @@ bool App::startTask(TaskKind kind, const std::string& title, const std::string& 
     }
 
     m_log.clear();
+    m_firstError.clear();
     m_logFollow = true;
+    m_stages.clear();
+    m_stage = -1;
+    m_taskCancelled = false;
+    m_taskSeconds = 0;
     m_task = std::make_unique<Process>();
     if (!m_task->start(shellArgv(*shell, scriptFile), repoPath())) {
         appendLog(m_task->error());
@@ -694,10 +700,51 @@ bool App::startTask(TaskKind kind, const std::string& title, const std::string& 
     m_taskKind = kind;
     m_taskTitle = title;
     m_taskStart = std::chrono::steady_clock::now();
-    m_serverTest.clear();
     m_installOk = false;
     m_installMessage.clear();
     return true;
+}
+
+void App::startBuild()
+{
+    const std::string command = buildCommand();
+    const int titles = matchingTitles();
+    if (!startTask(TaskKind::Build, "Building", command)) {
+        m_logOpen = true;
+        return;
+    }
+    if (m_settings.buildPayload) m_stages.push_back({"Making payloads!", "Game payloads", titles, 0, 1.0f * static_cast<float>(titles)});
+    if (m_settings.buildStage1) m_stages.push_back({"Making stage1!", "Loader (stage 1)", 0, 0, 2.0f});
+    if (m_settings.buildPatch) m_stages.push_back({"Generating patches!", "Gecko codes", titles, 0, 0.1f * static_cast<float>(titles)});
+    if (m_settings.buildExploit) m_stages.push_back({"Making exploit!", "Mario Kart Wii SBCM", 0, 0, 2.0f});
+}
+
+// readProgress follows the build: make.sh announces each stage, and the
+// scripts print the title of every game they work on.
+void App::readProgress(const std::string& line)
+{
+    for (size_t i = 0; i < m_stages.size(); ++i) {
+        if (line == m_stages[i].marker) {
+            m_stage = static_cast<int>(i);
+            return;
+        }
+    }
+    if (m_stage >= 0 && m_titles.contains(line)) {
+        Stage& stage = m_stages[static_cast<size_t>(m_stage)];
+        stage.done = std::min(stage.done + 1, stage.total);
+    }
+}
+
+float App::progressFraction() const
+{
+    float total = 0, done = 0;
+    for (size_t i = 0; i < m_stages.size(); ++i) {
+        const Stage& stage = m_stages[i];
+        total += stage.weight;
+        if (static_cast<int>(i) < m_stage) done += stage.weight;
+        else if (static_cast<int>(i) == m_stage && stage.total > 0) done += stage.weight * static_cast<float>(stage.done) / static_cast<float>(stage.total);
+    }
+    return total > 0 ? done / total : 0.0f;
 }
 
 void App::pollTask()
@@ -707,6 +754,7 @@ void App::pollTask()
     }
     for (const std::string& line : m_task->takeLines()) {
         appendLog(line);
+        readProgress(trim(line));
     }
     if (m_task->running()) {
         m_taskSeconds = std::chrono::duration<double>(std::chrono::steady_clock::now() - m_taskStart).count();
@@ -718,13 +766,21 @@ void App::pollTask()
     }
     m_lastExitCode = m_task->exitCode();
     m_lastTask = m_taskKind;
-    appendLog(m_lastExitCode == 0 ? "Finished." : "Failed with exit code " + std::to_string(m_lastExitCode) + ".");
+    appendLog(m_lastExitCode == 0 ? "Finished." : m_taskCancelled ? "Cancelled." : "Failed with exit code " + std::to_string(m_lastExitCode) + ".");
+    if (m_lastExitCode != 0 && !m_taskCancelled) {
+        m_logOpen = true; // the reason is in the output
+    }
+    if (m_lastTask == TaskKind::Build && m_lastExitCode == 0 && m_settings.rebuild &&
+        m_settings.buildPayload && m_settings.buildStage1 && m_settings.buildPatch) {
+        m_settings.rebuild = false;
+        markDirty();
+    }
 
     std::error_code ignored;
     fs::remove(repoPath() / ".patcher-gui-run.sh", ignored);
     m_task.reset();
     m_taskKind = TaskKind::None;
-    refreshGecko();
+    changed();
 }
 
 // ----- Status of the build ----------------------------------------------------
@@ -768,8 +824,100 @@ App::BuildOutput App::buildOutput() const
             ++output.sbcm;
         }
     }
-    output.gecko = static_cast<int>(m_geckoFiles.size());
     return output;
+}
+
+// serverHasBuild compares the server's payload folder with the build. The
+// loader and one payload are enough: every build changes them all.
+bool App::serverHasBuild() const
+{
+    if (m_settings.serverRemote || m_settings.serverDir.empty() || !repoValid()) {
+        return false;
+    }
+    const fs::path dist = repoPath() / "dist";
+    const fs::path payload = pathFromUtf8(m_settings.serverDir) / "payload";
+    if (!sameFileContent(dist / "stage1.bin", payload / "stage1.bin") || !fs::exists(payload / "private-key.pem")) {
+        return false;
+    }
+    std::error_code error;
+    fs::path sample;
+    for (const auto& entry : fs::directory_iterator(dist / "binary", error)) {
+        if (entry.path().extension() == ".bin" && entry.path() > sample) {
+            sample = entry.path();
+        }
+    }
+    return !sample.empty() && sameFileContent(sample, payload / "binary" / sample.filename());
+}
+
+void App::changed()
+{
+    m_statusStale = true;
+}
+
+// refreshStatus reads the folders again when something changed, and once a
+// second because the user may change files outside this program.
+void App::refreshStatus()
+{
+    const auto now = std::chrono::steady_clock::now();
+    if (!m_statusStale && now - m_statusRead < std::chrono::seconds(1)) {
+        return;
+    }
+    m_statusStale = false;
+    m_statusRead = now;
+
+    Status status;
+    status.repoValid = repoValid();
+    if (status.repoValid) {
+        std::error_code error;
+        status.gitClone = fs::exists(repoPath() / ".git", error);
+        status.crlf = makeScriptHasCRLF();
+        status.sourceVersion = patcherSourceVersion(repoPath());
+        status.sourceOutdated = status.sourceVersion.empty() || isNewerVersion(kPatcherVersion, status.sourceVersion);
+        if (m_titles.empty()) {
+            loadTitles();
+        }
+    }
+    refreshGecko();
+    status.keys = keyStatus();
+    status.output = buildOutput();
+    status.domainProblem = buildDomainProblem();
+    if (!m_settings.serverDir.empty()) {
+        std::error_code error;
+        const fs::path server = pathFromUtf8(m_settings.serverDir);
+        status.serverFolder = fs::exists(server / "config.yml", error) || fs::exists(server / "config.yaml", error);
+    }
+    status.installed = serverHasBuild();
+    m_status = std::move(status);
+}
+
+bool App::requirementsDone() const
+{
+    return m_requirements.ready() && m_status.repoValid && !m_status.crlf;
+}
+
+bool App::buildDone() const
+{
+    return m_status.output.stage1 && m_status.output.payloads > 0 && m_status.domainProblem.empty() && !m_settings.rebuild;
+}
+
+void App::loadTitles()
+{
+    m_titles.clear();
+    std::istringstream lines(readFile(repoPath() / "gamedefs.csv").value_or(""));
+    std::string line;
+    std::getline(lines, line); // the header
+    while (std::getline(lines, line)) {
+        const std::string title = trim(line.substr(0, line.find(',')));
+        if (title.size() >= 5) {
+            m_titles.insert(title);
+        }
+    }
+}
+
+int App::matchingTitles() const
+{
+    return static_cast<int>(std::count_if(m_titles.begin(), m_titles.end(),
+                                          [&](const std::string& title) { return title.rfind(m_settings.gameFilter, 0) == 0; }));
 }
 
 void App::refreshGecko()
@@ -786,9 +934,13 @@ void App::refreshGecko()
             m_geckoFiles.push_back(pathToUtf8(entry.path().stem()));
         }
     }
-    std::sort(m_geckoFiles.begin(), m_geckoFiles.end());
+    std::sort(m_geckoFiles.begin(), m_geckoFiles.end(), [](const std::string& a, const std::string& b) {
+        const std::string first = gameTitle(a), second = gameTitle(b);
+        if (first.empty() != second.empty()) return second.empty();
+        return first != second ? first < second : a < b;
+    });
     if (!m_geckoSelected.empty()) {
-        if (std::binary_search(m_geckoFiles.begin(), m_geckoFiles.end(), m_geckoSelected)) {
+        if (std::find(m_geckoFiles.begin(), m_geckoFiles.end(), m_geckoSelected) != m_geckoFiles.end()) {
             m_geckoContent = readFile(repoPath() / "patch" / "build" / pathFromUtf8(m_geckoSelected + ".txt")).value_or("");
         } else {
             m_geckoSelected.clear();
@@ -797,560 +949,110 @@ void App::refreshGecko()
     }
 }
 
-// install copies the build into the server's payload folder, as described in
-// the README: dist/ → payload/, exploit/sbcm/*.bin → payload/sbcm/.
-bool App::install(std::string& message)
+// installBlocker says why the build cannot go to the server yet.
+std::string App::installBlocker() const
 {
-    if (!repoValid()) {
-        message = "Choose the patcher folder first.";
-        return false;
-    }
-    if (!domainValid()) {
-        message = "Set a valid server domain before installing.";
-        return false;
-    }
-    fs::path server = pathFromUtf8(m_settings.serverDir);
-    if (m_settings.serverDir.empty() || !fs::is_directory(server)) {
-        message = "Choose the server folder (the one with config.yml).";
-        return false;
-    }
-    fs::path repo = repoPath();
-    fs::path dist = repo / "dist";
+    if (!m_status.repoValid) return "Choose the patcher folder first (Requirements).";
+    if (!domainValid()) return "Enter the domain first (Server).";
+    if (!m_status.output.stage1 || m_status.output.payloads == 0) return "Build the patches first.";
+    if (!m_status.output.key || !m_status.keys.distMatches) return "The signing key of the build is not the current one. Build again.";
+    if (!m_status.domainProblem.empty()) return "The build is for another domain. Build again.";
+    if (m_settings.rebuild) return "The key or the patcher files changed. Build again.";
+    return {};
+}
+
+// copyBuild copies the build as the server expects it, as described in the
+// README: dist/ → payload/, exploit/sbcm/*.bin → payload/sbcm/.
+bool App::copyBuild(const fs::path& payload, std::string& message)
+{
+    const fs::path repo = repoPath();
+    const fs::path dist = repo / "dist";
     if (!fs::exists(dist / "stage1.bin") || !fs::exists(dist / "private-key.pem")) {
-        message = "dist/ is incomplete: build stage 1 and the payloads first.";
+        message = "The build is not complete: build the loader and the payloads first.";
         return false;
     }
     if (const std::string problem = buildDomainProblem(); !problem.empty()) {
-        message = problem + " Run Build again before installing.";
+        message = problem + " Build again before installing.";
         return false;
     }
     for (const std::string& name : m_geckoFiles) {
         const auto code = readFile(repo / "patch" / "build" / pathFromUtf8(name + ".txt"));
         if (!code || asciiLower(geckoServerDomain(*code)) != asciiLower(m_settings.domain)) {
-            message = "Gecko code " + name + " is missing or uses another domain. Rebuild all Gecko codes before installing.";
+            message = "The Gecko code " + name + " is missing or uses another domain. Build all Gecko codes again before installing.";
             return false;
         }
     }
 
-    fs::path payload = server / "payload";
     std::error_code error;
     fs::create_directories(payload / "sbcm", error);
     if (error) {
         message = "Cannot create " + pathToUtf8(payload) + ": " + error.message();
         return false;
     }
-
     int copied = 0;
-    for (const auto& entry : fs::recursive_directory_iterator(dist, error)) {
-        fs::path target = payload / fs::relative(entry.path(), dist);
-        if (entry.is_directory()) {
-            fs::create_directories(target, error);
-            continue;
-        }
-        fs::copy_file(entry.path(), target, fs::copy_options::overwrite_existing, error);
+    auto copy = [&](const fs::path& from, const fs::path& to) {
+        fs::copy_file(from, to, fs::copy_options::overwrite_existing, error);
         if (error) {
-            message = "Cannot copy " + pathToUtf8(entry.path()) + ": " + error.message();
+            message = "Cannot copy " + pathToUtf8(from) + ": " + error.message();
             return false;
         }
         ++copied;
+        return true;
+    };
+    for (const auto& entry : fs::recursive_directory_iterator(dist, error)) {
+        const fs::path target = payload / fs::relative(entry.path(), dist);
+        if (entry.is_directory()) {
+            fs::create_directories(target, error);
+        } else if (!copy(entry.path(), target)) {
+            return false;
+        }
     }
     // Gecko patches request /w1; the build currently emits one stage 1 binary.
     // Preserve an explicitly built v1 file if a future patcher supplies one.
-    if (!fs::exists(dist / "stage1v1.bin")) {
-        fs::copy_file(dist / "stage1.bin", payload / "stage1v1.bin", fs::copy_options::overwrite_existing, error);
-        if (error) {
-            message = "Cannot install stage1v1.bin: " + error.message();
-            return false;
-        }
-        ++copied;
+    if (!fs::exists(dist / "stage1v1.bin") && !copy(dist / "stage1.bin", payload / "stage1v1.bin")) {
+        return false;
     }
-    int exploits = 0;
     for (const auto& entry : fs::directory_iterator(repo / "exploit" / "sbcm", error)) {
-        if (entry.path().extension() != ".bin") {
-            continue;
-        }
-        fs::copy_file(entry.path(), payload / "sbcm" / entry.path().filename(), fs::copy_options::overwrite_existing, error);
-        if (error) {
-            message = "Cannot copy " + pathToUtf8(entry.path()) + ": " + error.message();
+        if (entry.path().extension() == ".bin" && !copy(entry.path(), payload / "sbcm" / entry.path().filename())) {
             return false;
         }
-        ++exploits;
     }
-    message = "Installed " + std::to_string(copied) + " files and " + std::to_string(exploits) + " SBCM exploits into " +
-              pathToUtf8(payload) + ". The server reads them on every request, so no restart is needed.";
+    message = std::to_string(copied) + " files copied to " + pathToUtf8(payload) + ".";
     return true;
 }
 
-// ----- Drawing ----------------------------------------------------------------
-
-void App::showPage(const std::string& name)
+// installNow copies the build to the server folder or, for a server on
+// another computer, to a folder that is ready to upload.
+void App::installNow()
 {
-    if (name == "requirements") m_page = Page::Requirements;
-    else if (name == "server") m_page = Page::Server;
-    else if (name == "keys") m_page = Page::Keys;
-    else if (name == "build") m_page = Page::Build;
-    else if (name == "install") m_page = Page::Install;
-    else if (name == "gecko") {
-        m_page = Page::Gecko;
-        refreshGecko();
-        if (!m_geckoFiles.empty()) {
-            auto it = std::find(m_geckoFiles.begin(), m_geckoFiles.end(), "RMCPD00");
-            m_geckoSelected = it != m_geckoFiles.end() ? *it : m_geckoFiles.front();
-            m_geckoContent = readFile(repoPath() / "patch" / "build" / pathFromUtf8(m_geckoSelected + ".txt")).value_or("");
-        }
+    m_installOk = false;
+    m_installMessage = installBlocker();
+    if (!m_installMessage.empty()) {
+        return;
     }
-}
-
-void App::heading(const char* title, const char* description)
-{
-    if (m_boldFont) {
-        ImGui::PushFont(m_boldFont);
-    }
-    ImGui::TextUnformatted(title);
-    if (m_boldFont) {
-        ImGui::PopFont();
-    }
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(colorMuted, "%s", description);
-    ImGui::PopTextWrapPos();
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-}
-
-void App::frame()
-{
-    pollCheck();
-    pollSourceInstall();
-    pollServerTest();
-    pollUpdateCheck();
-    pollTask();
-    if (!m_updateChecking && std::chrono::steady_clock::now() - m_lastUpdateCheck >= std::chrono::hours(6)) {
-        startUpdateCheck();
-    }
-    if (m_pendingAction && !m_checking && !m_task && !m_serverTesting) {
-        m_pendingAction = false;
-        if (m_page == Page::Build && buildBlocker().empty()) {
-            startTask(TaskKind::Build, "Building", buildCommand());
-        } else if (m_page == Page::Server && domainValid()) {
-            startServerTest();
-        } else if (m_page == Page::Install) {
-            m_installOk = install(m_installMessage);
-        }
-    }
-
-    const ImGuiViewport* viewport = ImGui::GetMainViewport();
-    ImGui::SetNextWindowPos(viewport->WorkPos);
-    ImGui::SetNextWindowSize(viewport->WorkSize);
-    ImGui::Begin("Patcher", nullptr, ImGuiWindowFlags_NoDecoration | ImGuiWindowFlags_NoMove | ImGuiWindowFlags_NoSavedSettings | ImGuiWindowFlags_NoBringToFrontOnFocus);
-    if (m_updateNoticePending) {
-        ImGui::OpenPopup("Patcher update available");
-        m_updateNoticePending = false;
-    }
-
-    const ImVec2 available = ImGui::GetContentRegionAvail();
-    const float divider = 7.0f;
-    const bool showLog = m_task || !m_log.empty();
-    m_sidebarWidth = std::clamp(m_sidebarWidth, 165.0f, std::max(165.0f, available.x - 320.0f));
-    if (showLog) {
-        m_logHeight = std::clamp(m_logHeight, 120.0f, std::max(120.0f, available.y - 180.0f));
-    }
-    const float verticalSpacing = ImGui::GetStyle().ItemSpacing.y;
-    const float pageHeight = showLog
-                                 ? std::max(120.0f, available.y - m_logHeight - divider - 2.0f * verticalSpacing)
-                                 : available.y;
-
-    ImGui::BeginChild("sidebar", ImVec2(m_sidebarWidth, pageHeight), ImGuiChildFlags_Borders);
-    drawSidebar();
-    ImGui::EndChild();
-    ImGui::SameLine(0, 0);
-    ImGui::InvisibleButton("##sidebar-divider", ImVec2(divider, pageHeight));
-    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-    if (ImGui::IsItemActive()) m_sidebarWidth += ImGui::GetIO().MouseDelta.x;
-    ImGui::SameLine(0, 0);
-    ImGui::BeginChild("page", ImVec2(0, pageHeight), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
-    switch (m_page) {
-    case Page::Requirements:
-        drawRequirements();
-        break;
-    case Page::Server:
-        drawServer();
-        break;
-    case Page::Keys:
-        drawKeys();
-        break;
-    case Page::Build:
-        drawBuild();
-        break;
-    case Page::Install:
-        drawInstall();
-        break;
-    case Page::Gecko:
-        drawGecko();
-        break;
-    }
-    ImGui::EndChild();
-
-    if (showLog) {
-        ImGui::InvisibleButton("##log-divider", ImVec2(-1, divider));
-        if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeNS);
-        if (ImGui::IsItemActive()) m_logHeight -= ImGui::GetIO().MouseDelta.y;
-        // The remaining region accounts for both ImGui item gaps, so the
-        // log's lower border stays inside the application window.
-        drawLog(std::max(1.0f, ImGui::GetContentRegionAvail().y));
-    }
-    ImGui::SetNextWindowSize(ImVec2(430, 0), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("Patcher update available", nullptr, ImGuiWindowFlags_AlwaysAutoResize)) {
-        ImGui::Text("Version %s is available", m_updateResult.release.version.c_str());
-        ImGui::TextColored(colorMuted, "Installed: v%s", kPatcherVersion);
-        ImGui::TextWrapped("Open the release page to download the new patcher for your platform. Your patcher folder and settings stay where they are.");
-        if (primaryButton("Open release page")) {
-            openUrl(m_updateResult.release.url);
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Later")) ImGui::CloseCurrentPopup();
-        ImGui::EndPopup();
-    }
-    ImGui::End();
-
-    if (m_settingsDirty) {
-        m_settings.save(m_settingsFile);
-        m_settingsDirty = false;
-    }
-}
-
-void App::drawSidebar()
-{
-    const ImVec2 top = ImGui::GetCursorScreenPos();
-    const float unit = ImGui::GetFontSize() / 17.0f;
-    auto point = [&](float x, float y) { return ImVec2(top.x + x * unit, top.y + y * unit); };
-    ImDrawList* draw = ImGui::GetWindowDrawList();
-    draw->AddCircleFilled(point(16, 16), 16 * unit, IM_COL32(166, 224, 248, 255));
-    draw->AddCircleFilled(point(16, 16), 13 * unit, IM_COL32(0, 160, 230, 255));
-    const ImU32 white = IM_COL32(255, 255, 255, 255);
-    for (float radius : {4.0f, 7.2f, 10.4f}) {
-        draw->PathClear();
-        draw->PathArcTo(point(11, 16), radius * unit, -3.14159265f / 4, 3.14159265f / 4);
-        draw->PathStroke(white, 0, 2.2f * unit);
-        const float diagonal = radius * 0.70710678f;
-        draw->AddCircleFilled(point(11 + diagonal, 16 - diagonal), 1.1f * unit, white);
-        draw->AddCircleFilled(point(11 + diagonal, 16 + diagonal), 1.1f * unit, white);
-    }
-    draw->AddCircleFilled(point(11, 16), 1.9f * unit, white);
-    ImGui::Dummy(ImVec2(32 * unit, 32 * unit));
-    ImGui::Spacing();
-    if (m_boldFont) {
-        ImGui::PushFont(m_boldFont);
-    }
-    ImGui::TextColored(colorAccent, "DWC Server Advanced");
-    if (m_boldFont) {
-        ImGui::PopFont();
-    }
-    ImGui::TextColored(colorMuted, "Client patcher");
-    ImGui::Spacing();
-    ImGui::Separator();
-    ImGui::Spacing();
-
-    KeyStatus keys = keyStatus();
-    BuildOutput output = buildOutput();
-    struct Item {
-        Page page;
-        const char* label;
-        bool done;
-    };
-    const Item items[] = {
-        {Page::Requirements, "1  Requirements", m_requirements.ready() && repoValid() && !makeScriptHasCRLF()},
-        {Page::Server, "2  Server", domainValid()},
-        {Page::Keys, "3  Signing key", keys.privateKey},
-        {Page::Build, "4  Build", output.stage1 && output.payloads > 0},
-        {Page::Install, "5  Install", m_installOk},
-        {Page::Gecko, "6  Gecko codes", output.gecko > 0},
-    };
-    for (const Item& item : items) {
-        ImGui::PushID(static_cast<int>(item.page));
-        if (ImGui::Selectable(item.label, m_page == item.page, 0, ImVec2(0, 30))) {
-            m_page = item.page;
-            if (item.page == Page::Gecko) {
-                refreshGecko();
+    fs::path target;
+    if (m_settings.serverRemote) {
+        if (hasFolderPicker()) {
+            const auto chosen = pickFolder("Choose where to save the payload folder", m_uploadFolder.empty() ? executableDir() : m_uploadFolder);
+            if (!chosen) {
+                return;
             }
-        }
-        if (item.done) {
-            ImGui::SameLine(ImGui::GetContentRegionAvail().x - 6);
-            ImGui::TextColored(colorOk, "*");
-        }
-        ImGui::PopID();
-    }
-
-    const float footerTop = ImGui::GetWindowHeight() - 145.0f;
-    if (ImGui::GetCursorPosY() < footerTop) ImGui::SetCursorPosY(footerTop);
-    ImGui::Separator();
-    ImGui::TextColored(colorMuted, "Patcher v%s", kPatcherVersion);
-    ImGui::BeginDisabled(m_updateChecking);
-    if (ImGui::SmallButton(m_updateChecking ? "Checking updates..." : "Check for updates")) startUpdateCheck();
-    ImGui::EndDisabled();
-    if (m_updateResult.available) {
-        ImGui::TextColored(colorWarn, "New: %s", m_updateResult.release.version.c_str());
-        if (ImGui::SmallButton("Download update")) openUrl(m_updateResult.release.url);
-    } else if (m_updateResult.ok) {
-        ImGui::TextColored(colorOk, "Up to date");
-    } else if (!m_updateChecking && !m_updateResult.error.empty()) {
-        ImGui::TextColored(colorMuted, "Update check unavailable");
-        if (ImGui::IsItemHovered()) ImGui::SetTooltip("%s", m_updateResult.error.c_str());
-    }
-    ImGui::Separator();
-    if (m_task) {
-        ImGui::TextColored(colorAccent, "%s...", m_taskTitle.c_str());
-        ImGui::TextColored(colorMuted, "%.0f s", m_taskSeconds);
-    } else if (m_lastTask != TaskKind::None) {
-        ImGui::TextColored(m_lastExitCode == 0 ? colorOk : colorBad, m_lastExitCode == 0 ? "Last task finished" : "Last task failed");
-    } else {
-        ImGui::TextColored(colorMuted, "Idle");
-    }
-}
-
-void App::drawRequirements()
-{
-    heading("Requirements", "The patcher is built with its own make.sh, which needs bash, devkitPPC and Python 3.11+ with the cryptography module. This page checks them and the patcher folder.");
-
-    ImGui::SeparatorText("Patcher folder");
-    std::string repo = m_settings.repo;
-    ImGui::BeginDisabled(m_sourceInstalling);
-    ImGui::SetNextItemWidth(-110);
-    if (ImGui::InputText("##repo", &repo)) {
-        m_settings.repo = repo;
-        markDirty();
-        refreshGecko();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Browse...##repo")) {
-        if (auto chosen = pickFolder("Choose the dwc-server-advanced-patcher folder", repoPath())) {
-            m_settings.repo = pathToUtf8(*chosen);
-            markDirty();
-            refreshGecko();
-            startCheck();
-        }
-    }
-    ImGui::EndDisabled();
-    statusLine(repoValid(), "Patcher folder", repoValid() ? "make.sh and gamedefs.csv found" : "",
-               "Choose a folder, then download this patcher's source into it. You can use the program's folder.");
-    ImGui::BeginDisabled(m_sourceInstalling || m_checking || m_task != nullptr);
-    if (ImGui::Button("Use program folder")) {
-        m_settings.repo = pathToUtf8(executableDir());
-        markDirty();
-        refreshGecko();
-        startCheck();
-    }
-    if (!repoValid()) {
-        ImGui::SameLine();
-        if (primaryButton("Download patcher here", !m_settings.repo.empty() && !m_checking)) {
-            startSourceInstall();
-        }
-    }
-    ImGui::EndDisabled();
-    if (m_sourceInstalling) {
-        ImGui::TextColored(colorAccent, "Downloading and installing the patcher source...");
-    } else if (!m_sourceMessage.empty()) {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(m_sourceOk ? colorOk : colorBad, "%s", m_sourceMessage.c_str());
-        ImGui::PopTextWrapPos();
-    }
-    if (repoValid() && makeScriptHasCRLF()) {
-        statusLine(false, "make.sh line endings", "Windows (CRLF)",
-                   "Git checked make.sh out with Windows line endings, which bash cannot run. Fix converts it to Unix line endings; the repository's .gitattributes keeps it that way.");
-        ImGui::Indent(56);
-        if (primaryButton("Fix line endings")) {
-            fixMakeScript();
-        }
-        ImGui::Unindent(56);
-    }
-
-    ImGui::SeparatorText("Shell");
-    if (m_shells.empty()) {
-#ifdef _WIN32
-        statusLine(false, "bash", "", "Install WSL (wsl --install in an administrator terminal, then install devkitPPC inside it) or the devkitPro installer, which comes with MSYS2.");
-#else
-        statusLine(false, "bash", "", "Install bash.");
-#endif
-    } else {
-        ImGui::SetNextItemWidth(320);
-        if (ImGui::BeginCombo("##shell", currentShell() ? currentShell()->label.c_str() : "")) {
-            for (const Shell& shell : m_shells) {
-                if (ImGui::Selectable(shell.label.c_str(), currentShell() == &shell)) {
-                    m_settings.shell = shell.label;
-                    markDirty();
-                    startCheck();
-                }
-            }
-            ImGui::EndCombo();
-        }
-        ImGui::SameLine();
-        ImGui::TextColored(colorMuted, "runs make.sh");
-    }
-
-    ImGui::SeparatorText("Tools");
-    if (m_checking) {
-        ImGui::TextColored(colorAccent, "Checking...");
-    } else if (m_requirements.checked) {
-        const Requirements& r = m_requirements;
-        statusLine(r.shellOk, "bash", r.shellOk ? (currentShell() ? currentShell()->label : "") : r.shellError,
-                   "The shell could not be started. With WSL, open a terminal and run wsl once to finish its setup.");
-        if (r.shellOk) {
-            statusLine(!r.devkitPPC.empty(), "devkitPPC", r.devkitPPC.empty() ? "" : r.gcc,
-                       "Install devkitPPC from devkitPro (https://devkitpro.org/wiki/Getting_Started). In WSL: install devkitpro-pacman, then sudo dkp-pacman -S devkitPPC.");
-            statusLine(r.pythonOk, "Python 3.11+", r.python,
-                       "Install Python 3.11 or newer (sudo apt install python3 in WSL or Ubuntu).");
-            statusLine(!r.cryptography.empty(), "cryptography", r.cryptography,
-                       "Install the module: python3 -m pip install cryptography (or sudo apt install python3-cryptography).");
-            statusLine(!r.curl.empty(), "curl", r.curl.empty() ? "optional for builds" : r.curl,
-                       "The shell uses curl to test the server. Source download also needs system curl and tar.");
-        }
-    }
-    ImGui::Spacing();
-    if (ImGui::Button("Check again")) {
-        startCheck();
-    }
-    if (m_requirements.ready() && repoValid()) {
-        ImGui::SameLine();
-        if (primaryButton("Next: server")) {
-            m_page = Page::Server;
-        }
-    }
-}
-
-void App::drawServer()
-{
-    heading("Server", "The host name is built into the patch. It needs DNS records that point to your server. Do not enter a bare IP address or localhost for other devices.");
-
-    ImGui::SeparatorText("Domain");
-    ImGui::BeginDisabled(m_serverTesting);
-    ImGui::SetNextItemWidth(360);
-    if (ImGui::InputTextWithHint("##domain", "wfc.example.com", &m_settings.domain, ImGuiInputTextFlags_CharsNoBlank)) {
-        markDirty();
-        m_serverTest.clear();
-        m_installOk = false;
-        m_installMessage.clear();
-    }
-    ImGui::EndDisabled();
-    if (!m_settings.domain.empty() && !domainValid()) {
-        ImGui::TextColored(colorBad, "Use only letters, digits, dots and hyphens.");
-    } else if (domainValid()) {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(colorMuted, "Games will connect to nas.%s, gpcm.gs.%s and other hostnames.",
-                           m_settings.domain.c_str(), m_settings.domain.c_str());
-        if (m_settings.domain == "localhost") {
-            ImGui::TextColored(colorWarn, "localhost only refers to this computer. The game also needs nas.localhost and gs.localhost to resolve.");
-            if (ImGui::Button("Copy local hosts entries")) {
-                ImGui::SetClipboardText(
-                    "127.0.0.1 nas.localhost naswii.localhost gs.localhost\n"
-                    "127.0.0.1 gpcm.gs.localhost gpsp.gs.localhost gamestats.gs.localhost gamestats2.gs.localhost\n"
-                    "127.0.0.1 mariokartwii.available.gs.localhost mariokartwii.master.gs.localhost mariokartwii.ms19.gs.localhost\n"
-                    "127.0.0.1 mariokartwii.gamestats.gs.localhost mariokartwii.gamestats2.gs.localhost mariokartwii.sake.gs.localhost\n"
-                    "127.0.0.1 mariokartwii.natneg1.gs.localhost mariokartwii.natneg2.gs.localhost mariokartwii.natneg3.gs.localhost\n");
-            }
-            ImGui::TextColored(colorMuted, "Paste into the system hosts file with administrator rights, then test the server.");
-        } else if (std::all_of(m_settings.domain.begin(), m_settings.domain.end(), [](unsigned char c) {
-                       return std::isdigit(c) || c == '.';
-                   })) {
-            ImGui::TextColored(colorWarn, "A bare IP becomes nas.<IP> in the patch. Use a DNS name pointing to the IP instead.");
-        }
-        ImGui::PopTextWrapPos();
-    }
-    ImGui::Spacing();
-    ImGui::BeginDisabled(!domainValid() || m_task != nullptr || m_serverTesting);
-    if (ImGui::Button(m_serverTesting ? "Testing..." : "Test the server")) {
-        startServerTest();
-    }
-    ImGui::EndDisabled();
-    if (!m_serverTest.empty()) {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(m_serverTestOk ? colorOk : colorWarn, "%s", m_serverTest.c_str());
-        ImGui::PopTextWrapPos();
-    }
-
-    ImGui::SeparatorText("Server folder");
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(colorMuted, "The folder of the server with config.yml (Panel -> Server -> Files shows it). The Install step copies the build into its payload/ folder. Leave it empty if the server runs on another machine: then upload dist/ in the panel's Files tab.");
-    ImGui::PopTextWrapPos();
-    ImGui::SetNextItemWidth(-110);
-    if (ImGui::InputText("##serverdir", &m_settings.serverDir)) {
-        markDirty();
-    }
-    ImGui::SameLine();
-    if (ImGui::Button("Browse...##server")) {
-        if (auto chosen = pickFolder("Choose the dwc-server-advanced server folder", pathFromUtf8(m_settings.serverDir))) {
-            m_settings.serverDir = pathToUtf8(*chosen);
-            markDirty();
-        }
-    }
-    if (!m_settings.serverDir.empty()) {
-        fs::path server = pathFromUtf8(m_settings.serverDir);
-        bool hasConfig = fs::exists(server / "config.yml") || fs::exists(server / "config.yaml");
-        statusLine(hasConfig, "Server folder", hasConfig ? "config.yml found" : "", "No config.yml in this folder: is it the server folder?");
-    }
-    ImGui::TextColored(colorMuted, "HTTPS certificates are generated by the server. Open Panel > Server > Settings > HTTPS to create missing files.");
-    ImGui::Spacing();
-    if (primaryButton("Next: signing key", domainValid())) {
-        m_page = Page::Keys;
-    }
-}
-
-void App::drawKeys()
-{
-    heading("Signing key", "The server signs every game payload with a private key, and stage 1 only accepts payloads signed with the matching public key. The first build creates the key pair; keep using the same one afterwards.");
-
-    KeyStatus keys = keyStatus();
-    statusLine(keys.privateKey, "Private key", keys.privateKey ? "misc/private-key-OUT.pem" : "",
-               "No key yet. The first build creates one automatically.");
-    if (keys.privateKey) {
-        statusLine(keys.publicKeyMatches, "Public key in the build", keys.publicKeyMatches ? "include/wwfcPayloadPublicKey.hpp" : "",
-                   "include/wwfcPayloadPublicKey.hpp does not match your key: clients would reject the payloads. Generate the keys again, or copy misc/wwfcPayloadPublicKey-OUT.hpp there.");
-        if (keys.distKey) {
-            statusLine(keys.distMatches, "Key in dist/", keys.distMatches ? "dist/private-key.pem matches" : "",
-                       "dist/private-key.pem is from another key. Build again before installing.");
-        }
-    }
-
-    ImGui::Spacing();
-    ImGui::PushStyleColor(ImGuiCol_Text, colorWarn);
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextUnformatted("Keep misc/private-key-OUT.pem and dist/private-key.pem private: anyone who has them can run code on your players' consoles. They are excluded from git.");
-    ImGui::PopTextWrapPos();
-    ImGui::PopStyleColor();
-
-    ImGui::Spacing();
-    ImGui::BeginDisabled(m_task != nullptr || !m_requirements.ready());
-    if (ImGui::Button(keys.privateKey ? "Generate a new key pair..." : "Generate the key pair")) {
-        if (keys.privateKey) {
-            m_confirmKeys = true;
-            ImGui::OpenPopup("Replace the key?");
+            m_uploadFolder = *chosen;
         } else {
-            startTask(TaskKind::Keys, "Generating keys", "bash ./make.sh --keys");
+            m_uploadFolder = executableDir() / "upload";
         }
-    }
-    ImGui::EndDisabled();
-    ImGui::SameLine();
-    if (primaryButton("Next: build")) {
-        m_page = Page::Build;
-    }
-
-    ImGui::SetNextWindowSize(ImVec2(470, 210), ImGuiCond_Appearing);
-    if (ImGui::BeginPopupModal("Replace the key?", &m_confirmKeys)) {
-        ImGui::TextWrapped("A new key makes every installed stage 1 and payload invalid.");
-        ImGui::TextWrapped("You then have to build everything again and install it on the server.");
-        ImGui::Spacing();
-        if (ImGui::Button("Generate a new key")) {
-            startTask(TaskKind::Keys, "Generating keys", "bash ./make.sh --keys");
-            m_confirmKeys = false;
-            ImGui::CloseCurrentPopup();
+        target = m_uploadFolder / "payload";
+    } else {
+        const fs::path server = pathFromUtf8(m_settings.serverDir);
+        std::error_code error;
+        if (m_settings.serverDir.empty() || !fs::is_directory(server, error)) {
+            m_installMessage = "Choose the server folder first (the one with config.yml).";
+            return;
         }
-        ImGui::SameLine();
-        if (ImGui::Button("Cancel")) {
-            m_confirmKeys = false;
-            ImGui::CloseCurrentPopup();
-        }
-        ImGui::EndPopup();
+        target = server / "payload";
     }
+    m_installOk = copyBuild(target, m_installMessage);
+    changed();
 }
 
 // buildCommand is the make.sh call for the chosen options, the same command
@@ -1358,8 +1060,8 @@ void App::drawKeys()
 std::string App::buildCommand() const
 {
     std::string command = "bash ./make.sh";
-    if (m_settings.clean || buildNeedsClean()) command += " --clean";
-    if (!keyStatus().privateKey) command += " --keys";
+    if (m_settings.clean || m_settings.rebuild || !m_status.domainProblem.empty()) command += " --clean";
+    if (!m_status.keys.privateKey) command += " --keys";
     if (m_settings.buildPayload) command += " --payload";
     if (m_settings.buildStage1) command += " --stage1";
     if (m_settings.buildPatch) command += " --patch";
@@ -1379,39 +1081,34 @@ std::string App::buildDomainProblem() const
         const auto binary = readFile(stage1);
         const std::string built = binary ? stage1ServerDomain(*binary) : "";
         if (asciiLower(built) != asciiLower(m_settings.domain)) {
-            return "Stage 1 uses " + (built.empty() ? std::string("an unknown domain") : built) +
-                   ", but Server is set to " + m_settings.domain + ".";
+            return "The last build is for " + (built.empty() ? std::string("an unknown domain") : built) +
+                   ", but the server is set to " + m_settings.domain + ".";
         }
     }
     if (!m_geckoFiles.empty()) {
         const auto code = readFile(repoPath() / "patch" / "build" / pathFromUtf8(m_geckoFiles.front() + ".txt"));
         const std::string built = code ? geckoServerDomain(*code) : "";
         if (asciiLower(built) != asciiLower(m_settings.domain)) {
-            return "Gecko codes use " + (built.empty() ? std::string("an unknown domain") : built) +
-                   ", but Server is set to " + m_settings.domain + ".";
+            return "The Gecko codes are for " + (built.empty() ? std::string("an unknown domain") : built) +
+                   ", but the server is set to " + m_settings.domain + ".";
         }
     }
     return {};
 }
 
-bool App::buildNeedsClean() const
-{
-    return !buildDomainProblem().empty();
-}
-
 std::string App::buildBlocker() const
 {
-    if (!repoValid()) return "Choose the patcher folder first.";
-    if (makeScriptHasCRLF()) return "Fix the line endings of make.sh first (Requirements).";
-    if (!m_requirements.ready()) return m_checking ? "Checking the requirements..." : "Fix the requirements first.";
-    if (!domainValid()) return "Set the server domain first.";
-    if (buildNeedsClean() && !(m_settings.buildPayload && m_settings.buildStage1 && m_settings.buildPatch)) {
-        return "The domain changed: select payloads, stage 1 and Gecko codes for a complete rebuild.";
-    }
-    if (!(m_settings.buildPayload || m_settings.buildStage1 || m_settings.buildPatch || m_settings.buildExploit)) {
-        return "Choose something to build.";
-    }
-    return "";
+    const bool all = m_settings.buildPayload && m_settings.buildStage1 && m_settings.buildPatch;
+    if (m_sourceInstalling || m_programUpdating) return "Wait until the update is done.";
+    if (!m_status.repoValid) return "Choose the patcher folder first (Requirements).";
+    if (m_status.crlf) return "make.sh needs a fix first (Requirements).";
+    if (!m_requirements.ready()) return m_checking || !m_requirements.checked ? "Checking the tools..." : "A tool is missing (Requirements).";
+    if (!domainValid()) return "Enter the domain first (Server).";
+    if (!all && !m_status.domainProblem.empty()) return "The domain changed: select payloads, loader and Gecko codes.";
+    if (!all && m_settings.rebuild) return "The key or the patcher files changed: select payloads, loader and Gecko codes.";
+    if (!all && !m_settings.buildExploit) return "Choose at least one thing to build.";
+    if (matchingTitles() == 0) return "No game starts with " + m_settings.gameFilter + ".";
+    return {};
 }
 
 void App::runAction()
@@ -1419,290 +1116,20 @@ void App::runAction()
     m_pendingAction = true;
 }
 
-void App::drawBuild()
+void App::showPage(const std::string& name)
 {
-    heading("Build", "Runs make.sh with the options below. Everything ends up in dist/ (stage 1, payloads, key), exploit/sbcm/ and patch/build/ (Gecko codes).");
-
-    KeyStatus keys = keyStatus();
-    std::string command = buildCommand();
-    std::string blocker = buildBlocker();
-    if (buildNeedsClean()) {
-        ImGui::TextColored(colorWarn, "The saved build uses another domain. Build will clean old output and rebuild for %s.", m_settings.domain.c_str());
-    }
-    if (m_task) {
-        if (ImGui::Button("Cancel")) {
-            m_task->kill();
-        }
-        ImGui::SameLine();
-        ImGui::TextColored(colorAccent, "%s... %.0f s", m_taskTitle.c_str(), m_taskSeconds);
-    } else {
-        if (primaryButton("Build", blocker.empty())) {
-            startTask(TaskKind::Build, "Building", command);
-        }
-        if (!blocker.empty()) {
-            ImGui::SameLine();
-            ImGui::TextColored(colorWarn, "%s", blocker.c_str());
-        }
-        ImGui::SameLine();
-        ImGui::BeginDisabled(!m_requirements.ready());
-        if (ImGui::Button("Clean only")) {
-            startTask(TaskKind::Clean, "Cleaning", "bash ./make.sh --clean");
-        }
-        ImGui::EndDisabled();
-    }
-
-    ImGui::Spacing();
-
-    bool changed = false;
-    ImGui::SeparatorText("What to build");
-    changed |= ImGui::Checkbox("Game payloads (stage 2)", &m_settings.buildPayload);
-    changed |= ImGui::Checkbox("Stage 1 loader", &m_settings.buildStage1);
-    changed |= ImGui::Checkbox("Gecko codes (stage 0)", &m_settings.buildPatch);
-    changed |= ImGui::Checkbox("Mario Kart Wii SBCM exploit", &m_settings.buildExploit);
-    changed |= ImGui::Checkbox("Clean old build output first", &m_settings.clean);
-
-    ImGui::SeparatorText("Options");
-    ImGui::SetNextItemWidth(220);
-    changed |= ImGui::SliderInt("Parallel jobs", &m_settings.jobs, 1, 32);
-    ImGui::SetNextItemWidth(220);
-    changed |= ImGui::InputTextWithHint("Only games starting with", "e.g. RMC (empty: all games)", &m_settings.gameFilter, ImGuiInputTextFlags_CharsUppercase | ImGuiInputTextFlags_CharsNoBlank);
-    if (changed) {
-        markDirty();
-    }
-
-    ImGui::SeparatorText("Command");
-    if (m_monoFont) {
-        ImGui::PushFont(m_monoFont);
-    }
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(colorMuted, "%s", command.c_str());
-    ImGui::PopTextWrapPos();
-    if (m_monoFont) {
-        ImGui::PopFont();
-    }
-    if (!keys.privateKey) {
-        ImGui::TextColored(colorWarn, "No signing key yet: this build creates one.");
-    }
-
-    if (m_lastTask == TaskKind::Build && !m_task) {
-        ImGui::Spacing();
-        if (m_lastExitCode == 0) {
-            ImGui::TextColored(colorOk, "Build finished in %.0f s.", m_taskSeconds);
-            ImGui::SameLine();
-            if (primaryButton("Next: install")) {
-                m_page = Page::Install;
-            }
-        } else {
-            ImGui::TextColored(colorBad, "The build failed. The log below shows the error.");
+    if (name == "requirements") openPage(Page::Requirements);
+    else if (name == "server") openPage(Page::Server);
+    else if (name == "keys") openPage(Page::Keys);
+    else if (name == "build") openPage(Page::Build);
+    else if (name == "install") openPage(Page::Install);
+    else if (name == "updates") openPage(Page::Updates);
+    else if (name == "gecko") {
+        openPage(Page::Gecko);
+        refreshGecko();
+        if (!m_geckoFiles.empty()) {
+            const bool found = std::find(m_geckoFiles.begin(), m_geckoFiles.end(), "RMCPD00") != m_geckoFiles.end();
+            selectGecko(found ? "RMCPD00" : m_geckoFiles.front());
         }
     }
-}
-
-void App::drawInstall()
-{
-    heading("Install", "Copies the build into the server's payload/ folder: dist/ (stage1.bin, binary/, private-key.pem) and exploit/sbcm/*.bin into payload/sbcm/.");
-
-    BuildOutput output = buildOutput();
-    KeyStatus keys = keyStatus();
-    statusLine(output.stage1, "Stage 1", output.stage1 ? "dist/stage1.bin" : "", "Build stage 1 first.");
-    statusLine(output.payloads > 0, "Game payloads", output.payloads > 0 ? std::to_string(output.payloads) + " in dist/binary" : "", "Build the payloads first.");
-    statusLine(output.key && keys.distMatches, "Signing key", output.key ? (keys.distMatches ? "dist/private-key.pem" : "does not match misc/private-key-OUT.pem") : "",
-               "dist/private-key.pem is missing or from another key: build again.");
-    statusLine(output.sbcm > 0, "SBCM exploits", output.sbcm > 0 ? std::to_string(output.sbcm) + " in exploit/sbcm" : "optional", "Optional: only for patching Mario Kart Wii during matchmaking.");
-    const std::string domainProblem = buildDomainProblem();
-    const std::string domainHint = domainProblem.empty() ? "" : domainProblem + " Rebuild before installing.";
-    statusLine(domainProblem.empty(), "Build domain", domainProblem.empty() ? m_settings.domain : "",
-               domainHint.c_str());
-
-    ImGui::SeparatorText("Destination");
-    if (m_settings.serverDir.empty()) {
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(colorWarn, "No server folder set (step 2). If the server runs on another machine, open its panel, go to Server -> Files and upload the content of dist/ into payload/ and exploit/sbcm into payload/sbcm.");
-        ImGui::PopTextWrapPos();
-        if (ImGui::Button("Open dist/")) {
-            openInFileManager(repoPath() / "dist");
-        }
-    } else {
-        fs::path payload = pathFromUtf8(m_settings.serverDir) / "payload";
-        if (m_monoFont) {
-            ImGui::PushFont(m_monoFont);
-        }
-        ImGui::TextUnformatted(pathToUtf8(payload).c_str());
-        if (m_monoFont) {
-            ImGui::PopFont();
-        }
-        ImGui::Spacing();
-        if (primaryButton("Install into the server", domainValid() && output.stage1 && output.payloads > 0 && keys.distMatches && domainProblem.empty())) {
-            m_installOk = install(m_installMessage);
-        }
-        ImGui::SameLine();
-        if (ImGui::Button("Open payload/")) {
-            std::error_code ignored;
-            fs::create_directories(payload, ignored);
-            openInFileManager(payload);
-        }
-    }
-    if (!m_installMessage.empty()) {
-        ImGui::Spacing();
-        ImGui::PushTextWrapPos(0);
-        ImGui::TextColored(m_installOk ? colorOk : colorBad, "%s", m_installMessage.c_str());
-        ImGui::PopTextWrapPos();
-        if (m_installOk && ImGui::Button("Next: Gecko codes")) {
-            m_page = Page::Gecko;
-            refreshGecko();
-        }
-    }
-    ImGui::Spacing();
-    ImGui::PushTextWrapPos(0);
-    ImGui::TextColored(colorMuted, "On the server, leave payloadServerAddress empty (Panel -> Server -> Settings -> Network) so it serves and signs the payloads itself.");
-    ImGui::PopTextWrapPos();
-}
-
-void App::drawGecko()
-{
-    heading("Gecko codes", "Choose the game and region that match your copy. In Dolphin, open the game's Properties > Gecko Codes > Add New Code, then paste the code below.");
-    ImGui::TextColored(colorWarn, "After a rebuild, replace the old Gecko code in Dolphin. Do not enable both versions.");
-
-    if (m_geckoFiles.empty()) {
-        ImGui::TextColored(colorWarn, "No Gecko codes yet: build with \"Gecko codes (stage 0)\" enabled.");
-        return;
-    }
-
-    ImGui::SetNextItemWidth(std::min(360.0f, ImGui::GetContentRegionAvail().x * 0.55f));
-    ImGui::InputTextWithHint("##geckofilter", "Search game title, ID or region...", &m_geckoFilter);
-    ImGui::SameLine();
-    if (ImGui::Button("Open folder")) {
-        openInFileManager(repoPath() / "patch" / "build");
-    }
-    ImGui::SameLine();
-    ImGui::TextColored(colorMuted, "%d codes", static_cast<int>(m_geckoFiles.size()));
-
-    const ImVec2 geckoAvailable = ImGui::GetContentRegionAvail();
-    const float divider = 7.0f;
-    m_geckoWidth = std::clamp(m_geckoWidth, 165.0f, std::max(165.0f, geckoAvailable.x - 240.0f));
-    ImGui::BeginChild("geckolist", ImVec2(m_geckoWidth, geckoAvailable.y), ImGuiChildFlags_Borders);
-    int shown = 0;
-    const std::string filter = asciiLower(m_geckoFilter);
-    for (const std::string& name : m_geckoFiles) {
-        const std::string title(gameTitle(name));
-        const std::string region = name.size() >= 4 ? regionName(name[3]) : "";
-        if (!filter.empty() && asciiLower(title + " " + name + " " + region).find(filter) == std::string::npos) {
-            continue;
-        }
-        ++shown;
-        const std::string label = (title.empty() ? "Unknown game" : title) + "\n" + region + "  |  " + name + "##" + name;
-        if (ImGui::Selectable(label.c_str(), m_geckoSelected == name)) {
-            m_geckoSelected = name;
-            m_geckoContent = readFile(repoPath() / "patch" / "build" / pathFromUtf8(name + ".txt")).value_or("");
-        }
-    }
-    if (shown == 0) ImGui::TextColored(colorMuted, "No matching games.");
-    ImGui::EndChild();
-    ImGui::SameLine(0, 0);
-    ImGui::InvisibleButton("##gecko-divider", ImVec2(divider, geckoAvailable.y));
-    if (ImGui::IsItemHovered() || ImGui::IsItemActive()) ImGui::SetMouseCursor(ImGuiMouseCursor_ResizeEW);
-    if (ImGui::IsItemActive()) m_geckoWidth += ImGui::GetIO().MouseDelta.x;
-    ImGui::SameLine(0, 0);
-    ImGui::BeginChild("geckocode", ImVec2(0, geckoAvailable.y), ImGuiChildFlags_Borders | ImGuiChildFlags_AlwaysUseWindowPadding);
-    if (m_geckoSelected.empty()) {
-        ImGui::TextColored(colorMuted, "Choose a game on the left.");
-    } else {
-        if (m_boldFont) {
-            ImGui::PushFont(m_boldFont);
-        }
-        const std::string title(gameTitle(m_geckoSelected));
-        ImGui::TextUnformatted(title.empty() ? "Unknown game" : title.c_str());
-        if (m_boldFont) {
-            ImGui::PopFont();
-        }
-        ImGui::TextColored(colorMuted, "%s  |  %s", m_geckoSelected.c_str(),
-                           m_geckoSelected.size() >= 4 ? regionName(m_geckoSelected[3]) : "");
-        const std::string builtDomain = geckoServerDomain(m_geckoContent);
-        if (!builtDomain.empty()) {
-            ImGui::TextColored(colorMuted, "This code connects to nas.%s/w1", builtDomain.c_str());
-            if (!m_settings.domain.empty() && asciiLower(builtDomain) != asciiLower(m_settings.domain)) {
-                ImGui::PushTextWrapPos(0);
-                ImGui::TextColored(colorWarn, "Server page uses %s. Rebuild the Gecko codes for that domain, reinstall the build, and replace the old code in your game.", m_settings.domain.c_str());
-                ImGui::PopTextWrapPos();
-            }
-        }
-        const bool codeMatchesServer = !builtDomain.empty() && asciiLower(builtDomain) == asciiLower(m_settings.domain);
-        if (primaryButton("Copy Gecko code", codeMatchesServer)) {
-            ImGui::SetClipboardText(m_geckoContent.c_str());
-            m_geckoCopiedAt = std::chrono::steady_clock::now();
-        }
-        ImGui::SameLine();
-        if (std::chrono::steady_clock::now() - m_geckoCopiedAt < std::chrono::seconds(3)) {
-            ImGui::TextColored(colorOk, "Copied to clipboard");
-        } else {
-            ImGui::TextColored(colorMuted, "Paste into your cheat manager's code field");
-        }
-        if (m_monoFont) {
-            ImGui::PushFont(m_monoFont);
-        }
-        ImGui::InputTextMultiline("##code", &m_geckoContent, ImVec2(-1, -1), ImGuiInputTextFlags_ReadOnly);
-        if (m_monoFont) {
-            ImGui::PopFont();
-        }
-    }
-    ImGui::EndChild();
-}
-
-void App::drawLog(float height)
-{
-    ImGui::BeginChild("log", ImVec2(0, height), ImGuiChildFlags_Borders);
-    ImGui::TextColored(m_task ? colorAccent : colorMuted, "%s", m_task ? (m_taskTitle + "...").c_str() : "Output of the last task");
-    ImGui::SameLine(ImGui::GetContentRegionAvail().x - 180);
-    if (ImGui::SmallButton("Copy log")) {
-        std::string all;
-        for (const std::string& line : m_log) {
-            all += line + "\n";
-        }
-        ImGui::SetClipboardText(all.c_str());
-    }
-    ImGui::SameLine();
-    ImGui::BeginDisabled(m_task != nullptr);
-    if (ImGui::SmallButton("Clear")) {
-        m_log.clear();
-        m_lastTask = TaskKind::None;
-    }
-    ImGui::EndDisabled();
-
-    ImGui::BeginChild("loglines", ImVec2(0, 0), ImGuiChildFlags_None, ImGuiWindowFlags_HorizontalScrollbar);
-    if (m_monoFont) {
-        ImGui::PushFont(m_monoFont);
-    }
-    ImGuiListClipper clipper;
-    clipper.Begin(static_cast<int>(m_log.size()));
-    while (clipper.Step()) {
-        for (int i = clipper.DisplayStart; i < clipper.DisplayEnd; ++i) {
-            const std::string& line = m_log[i];
-            std::string lower = line;
-            std::transform(lower.begin(), lower.end(), lower.begin(), [](unsigned char c) { return std::tolower(c); });
-            bool error = lower.find("error") != std::string::npos || lower.find("failed") != std::string::npos ||
-                         lower.find("traceback") != std::string::npos;
-            bool command = line.rfind("$ ", 0) == 0;
-            if (error) {
-                ImGui::TextColored(colorBad, "%s", line.c_str());
-            } else if (command) {
-                ImGui::TextColored(colorAccent, "%s", line.c_str());
-            } else {
-                ImGui::TextUnformatted(line.c_str());
-            }
-        }
-    }
-    if (m_monoFont) {
-        ImGui::PopFont();
-    }
-    if (m_logFollow && m_logScrollPending) {
-        ImGui::SetScrollHereY(1.0f);
-        m_logScrollPending = false;
-    }
-    if (ImGui::GetScrollY() < ImGui::GetScrollMaxY() - 4 && ImGui::IsWindowHovered() && ImGui::GetIO().MouseWheel != 0) {
-        m_logFollow = false;
-    } else if (ImGui::GetScrollY() >= ImGui::GetScrollMaxY() - 4) {
-        m_logFollow = true;
-    }
-    ImGui::EndChild();
-    ImGui::EndChild();
 }

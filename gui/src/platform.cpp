@@ -58,7 +58,7 @@ fs::path pathFromUtf8(const std::string& text)
     return fs::path(widen(text));
 }
 
-fs::path executableDir()
+fs::path executablePath()
 {
     std::wstring buffer(MAX_PATH, L'\0');
     for (;;) {
@@ -69,7 +69,25 @@ fs::path executableDir()
         }
         buffer.resize(buffer.size() * 2);
     }
-    return fs::path(buffer).parent_path();
+    return fs::path(buffer);
+}
+
+bool startProgram(const fs::path& program, const std::vector<std::string>& arguments)
+{
+    std::wstring command = L"\"" + program.wstring() + L"\"";
+    for (const std::string& argument : arguments) {
+        command += L" " + widen(argument);
+    }
+    STARTUPINFOW startup{};
+    startup.cb = sizeof(startup);
+    PROCESS_INFORMATION info{};
+    if (!CreateProcessW(program.c_str(), command.data(), nullptr, nullptr, FALSE, 0, nullptr,
+                        program.parent_path().c_str(), &startup, &info)) {
+        return false;
+    }
+    CloseHandle(info.hThread);
+    CloseHandle(info.hProcess);
+    return true;
 }
 
 void openInFileManager(const fs::path& path)
@@ -82,6 +100,11 @@ void openUrl(const std::string& url)
 {
     const std::wstring wideUrl = widen(url);
     ShellExecuteW(nullptr, L"open", wideUrl.c_str(), nullptr, nullptr, SW_SHOWNORMAL);
+}
+
+bool hasFolderPicker()
+{
+    return true;
 }
 
 std::optional<fs::path> pickFolder(const std::string& title, const fs::path& start)
@@ -185,20 +208,33 @@ fs::path pathFromUtf8(const std::string& text)
     return fs::path(text);
 }
 
-fs::path executableDir()
+fs::path executablePath()
 {
 #  ifdef __APPLE__
     char buffer[PATH_MAX];
     uint32_t size = sizeof(buffer);
     if (_NSGetExecutablePath(buffer, &size) == 0) {
-        return fs::weakly_canonical(buffer).parent_path();
+        return fs::weakly_canonical(buffer);
     }
-    return fs::current_path();
+    return {};
 #  else
     std::error_code error;
     fs::path exe = fs::read_symlink("/proc/self/exe", error);
-    return error ? fs::current_path() : exe.parent_path();
+    return error ? fs::path() : exe;
 #  endif
+}
+
+bool startProgram(const fs::path& program, const std::vector<std::string>& arguments)
+{
+    std::vector<std::string> copy{program.string()};
+    copy.insert(copy.end(), arguments.begin(), arguments.end());
+    std::vector<char*> argv;
+    for (std::string& argument : copy) {
+        argv.push_back(argument.data());
+    }
+    argv.push_back(nullptr);
+    execv(argv[0], argv.data());
+    return false;
 }
 
 void openInFileManager(const fs::path& path)
@@ -222,13 +258,42 @@ void openUrl(const std::string& url)
     [[maybe_unused]] int ignored = std::system(command.c_str());
 }
 
+#  ifndef __APPLE__
+static bool commandExists(const char* name)
+{
+    return std::system(("command -v " + std::string(name) + " >/dev/null 2>&1").c_str()) == 0;
+}
+
+static bool hasZenity()
+{
+    static const bool found = commandExists("zenity");
+    return found;
+}
+#  endif
+
+bool hasFolderPicker()
+{
+#  ifdef __APPLE__
+    return true;
+#  else
+    static const bool found = hasZenity() || commandExists("kdialog");
+    return found;
+#  endif
+}
+
 std::optional<fs::path> pickFolder(const std::string& title, const fs::path& start)
 {
 #  ifdef __APPLE__
     std::string command = "osascript -e 'POSIX path of (choose folder with prompt \"" + title + "\")' 2>/dev/null";
 #  else
-    std::string command = "zenity --file-selection --directory --title=" + shellQuote(title) +
-                          (start.empty() ? "" : " --filename=" + shellQuote(start.string() + "/")) + " 2>/dev/null";
+    std::string command;
+    if (hasZenity()) {
+        command = "zenity --file-selection --directory --title=" + shellQuote(title) +
+                  (start.empty() ? "" : " --filename=" + shellQuote(start.string() + "/")) + " 2>/dev/null";
+    } else {
+        command = "kdialog --title " + shellQuote(title) + " --getexistingdirectory " +
+                  shellQuote(start.empty() ? "." : start.string()) + " 2>/dev/null";
+    }
 #  endif
     FILE* pipe = popen(command.c_str(), "r");
     if (!pipe) {
@@ -265,6 +330,12 @@ std::vector<std::string> shellArgv(const Shell& shell, const fs::path& script)
 }
 
 #endif
+
+fs::path executableDir()
+{
+    const fs::path program = executablePath();
+    return program.empty() ? fs::current_path() : program.parent_path();
+}
 
 std::string shellQuote(const std::string& text)
 {

@@ -14,8 +14,13 @@ std::string narrow(const std::wstring& text);
 std::string pathToUtf8(const std::filesystem::path& path);
 std::filesystem::path pathFromUtf8(const std::string& text);
 
-// executableDir is the folder that contains the running GUI.
+// executablePath is the running program, executableDir its folder.
+std::filesystem::path executablePath();
 std::filesystem::path executableDir();
+
+// startProgram starts a program that lives on after this one. On Linux and
+// macOS it takes the place of this process, so it only returns on failure.
+bool startProgram(const std::filesystem::path& program, const std::vector<std::string>& arguments);
 
 // openInFileManager shows a folder (or a file's folder) in Explorer, Finder
 // or the desktop's file manager.
@@ -23,6 +28,9 @@ void openInFileManager(const std::filesystem::path& path);
 
 // Opens a trusted HTTPS release URL in the user's default browser.
 void openUrl(const std::string& url);
+
+// hasFolderPicker is false on a Linux desktop without zenity and kdialog.
+bool hasFolderPicker();
 
 // pickFolder shows the system folder picker. Empty when cancelled or when
 // the system has none.

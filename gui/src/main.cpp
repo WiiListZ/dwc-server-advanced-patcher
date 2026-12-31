@@ -3,6 +3,8 @@
 
 #include "app.hpp"
 #include "logo_pixels.hpp"
+#include "platform.hpp"
+#include "ui.hpp"
 
 #include "backends/imgui_impl_glfw.h"
 #include "backends/imgui_impl_opengl3.h"
@@ -17,69 +19,17 @@
 #  define GL_PACK_ALIGNMENT 0x0D05
 #endif
 
+#include <algorithm>
 #include <cstdio>
-#include <filesystem>
+#include <cstdlib>
 #include <string>
 #include <vector>
-
-namespace fs = std::filesystem;
 
 namespace
 {
 
-ImFont* loadFont(const std::initializer_list<const char*>& candidates, float size)
-{
-    for (const char* path : candidates) {
-        if (fs::exists(path)) {
-            return ImGui::GetIO().Fonts->AddFontFromFileTTF(path, size);
-        }
-    }
-    return nullptr;
-}
-
-void applyStyle(float scale)
-{
-    ImGuiStyle& style = ImGui::GetStyle();
-    ImGui::StyleColorsDark(&style);
-    style.WindowRounding = 0;
-    style.ChildRounding = 8;
-    style.FrameRounding = 6;
-    style.PopupRounding = 8;
-    style.GrabRounding = 6;
-    style.ScrollbarRounding = 8;
-    style.FramePadding = ImVec2(10, 6);
-    style.ItemSpacing = ImVec2(10, 8);
-    style.WindowPadding = ImVec2(14, 14);
-    style.ChildBorderSize = 1;
-    style.SeparatorTextBorderSize = 1;
-    style.SeparatorTextPadding = ImVec2(0, 6);
-
-    ImVec4* colors = style.Colors;
-    const ImVec4 background{0.055f, 0.06f, 0.07f, 1.0f};
-    const ImVec4 surface{0.09f, 0.095f, 0.11f, 1.0f};
-    const ImVec4 raised{0.14f, 0.15f, 0.17f, 1.0f};
-    const ImVec4 accent{0.0f, 0.63f, 0.90f, 1.0f};
-    colors[ImGuiCol_WindowBg] = background;
-    colors[ImGuiCol_ChildBg] = surface;
-    colors[ImGuiCol_PopupBg] = surface;
-    colors[ImGuiCol_Border] = ImVec4(0.20f, 0.21f, 0.24f, 1.0f);
-    colors[ImGuiCol_FrameBg] = raised;
-    colors[ImGuiCol_FrameBgHovered] = ImVec4(0.18f, 0.19f, 0.22f, 1.0f);
-    colors[ImGuiCol_FrameBgActive] = ImVec4(0.21f, 0.22f, 0.25f, 1.0f);
-    colors[ImGuiCol_Button] = raised;
-    colors[ImGuiCol_ButtonHovered] = ImVec4(0.19f, 0.20f, 0.23f, 1.0f);
-    colors[ImGuiCol_ButtonActive] = ImVec4(0.23f, 0.24f, 0.27f, 1.0f);
-    colors[ImGuiCol_Header] = ImVec4(0.0f, 0.63f, 0.90f, 0.22f);
-    colors[ImGuiCol_HeaderHovered] = ImVec4(0.0f, 0.63f, 0.90f, 0.30f);
-    colors[ImGuiCol_HeaderActive] = ImVec4(0.0f, 0.63f, 0.90f, 0.40f);
-    colors[ImGuiCol_CheckMark] = accent;
-    colors[ImGuiCol_SliderGrab] = accent;
-    colors[ImGuiCol_SliderGrabActive] = ImVec4(0.10f, 0.70f, 0.95f, 1.0f);
-    colors[ImGuiCol_TextSelectedBg] = ImVec4(0.0f, 0.63f, 0.90f, 0.35f);
-    colors[ImGuiCol_Separator] = ImVec4(0.20f, 0.21f, 0.24f, 1.0f);
-    colors[ImGuiCol_ModalWindowDimBg] = ImVec4(0, 0, 0, 0.6f);
-    style.ScaleAllSizes(scale);
-}
+constexpr float kWidth = 1180;
+constexpr float kHeight = 780;
 
 void glfwError(int code, const char* description)
 {
@@ -123,13 +73,17 @@ int main(int argc, char** argv)
 {
     // --screenshot <file.bmp> [--page <name>] renders one page into a file,
     // without showing the window, for the documentation.
-    // --run starts the page's main action (build, server test, install).
+    // --run starts the page's main action (build, server test,
+    // install, update).
+    // --scale <number> replaces the display's own scale.
     std::string screenshot, page;
     bool run = false;
+    float forcedScale = 0;
     for (int i = 1; i < argc; ++i) {
         std::string arg = argv[i];
         if (arg == "--screenshot" && i + 1 < argc) screenshot = argv[++i];
         else if (arg == "--page" && i + 1 < argc) page = argv[++i];
+        else if (arg == "--scale" && i + 1 < argc) forcedScale = std::clamp(static_cast<float>(std::atof(argv[++i])), 0.75f, 4.0f);
         else if (arg == "--run") run = true;
     }
 
@@ -152,61 +106,68 @@ int main(int argc, char** argv)
 
     if (!screenshot.empty()) {
         glfwWindowHint(GLFW_VISIBLE, GLFW_FALSE);
-        glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_FALSE);
     }
     glfwWindowHint(GLFW_RESIZABLE, GLFW_TRUE);
-    GLFWwindow* window = glfwCreateWindow(1180, 780, "DWC Server Advanced - Client patcher", nullptr, nullptr);
+
+    // Windows and X11 measure windows in pixels, so a display at 150 % needs a
+    // larger window and larger text. macOS and Wayland do this themselves and
+    // only need sharper text (density).
+    const float forced = !screenshot.empty() && forcedScale == 0 ? 1.0f : forcedScale;
+    glfwWindowHint(GLFW_SCALE_TO_MONITOR, GLFW_FALSE);
+    const float firstScale = forced > 0 ? forced : 1.0f;
+    GLFWwindow* window = glfwCreateWindow(static_cast<int>(kWidth * firstScale), static_cast<int>(kHeight * firstScale),
+                                          "DWC Server Advanced - Client patcher", nullptr, nullptr);
     if (!window) {
         glfwTerminate();
         return 1;
     }
-    glfwSetWindowSizeLimits(window, 760, 520, GLFW_DONT_CARE, GLFW_DONT_CARE);
+    float contentScale = 1, ignoredScale = 1;
+    glfwGetWindowContentScale(window, &contentScale, &ignoredScale);
+    int windowWidth = 0, framebufferWidth = 0, ignoredHeight = 0;
+    glfwGetWindowSize(window, &windowWidth, &ignoredHeight);
+    glfwGetFramebufferSize(window, &framebufferWidth, &ignoredHeight);
+    const float density = windowWidth > 0 && framebufferWidth > 0
+                              ? static_cast<float>(framebufferWidth) / static_cast<float>(windowWidth) : 1.0f;
+    const float scale = forced > 0 ? forced : std::max(0.75f, contentScale / density);
+    if (screenshot.empty()) {
+        // Never larger than the screen.
+        int areaX = 0, areaY = 0, areaWidth = 0, areaHeight = 0;
+        if (GLFWmonitor* monitor = glfwGetPrimaryMonitor()) {
+            glfwGetMonitorWorkarea(monitor, &areaX, &areaY, &areaWidth, &areaHeight);
+        }
+        int width = static_cast<int>(kWidth * scale);
+        int height = static_cast<int>(kHeight * scale);
+        if (areaWidth > 0) width = std::min(width, static_cast<int>(areaWidth * 0.95f));
+        if (areaHeight > 0) height = std::min(height, static_cast<int>(areaHeight * 0.90f));
+        glfwSetWindowSizeLimits(window, std::min(width, static_cast<int>(860 * scale)), std::min(height, static_cast<int>(560 * scale)),
+                                GLFW_DONT_CARE, GLFW_DONT_CARE);
+        glfwSetWindowSize(window, width, height);
+        if (areaWidth > 0 && glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) {
+            glfwSetWindowPos(window, areaX + (areaWidth - width) / 2, areaY + (areaHeight - height) / 2);
+        }
+    }
 #ifndef __APPLE__
     GLFWimage icon{32, 32, const_cast<unsigned char*>(kLogoPixels)};
-    glfwSetWindowIcon(window, 1, &icon);
+    if (glfwGetPlatform() != GLFW_PLATFORM_WAYLAND) {
+        glfwSetWindowIcon(window, 1, &icon);
+    }
 #endif
     glfwMakeContextCurrent(window);
     glfwSwapInterval(1);
-
-    float scaleX = 1, scaleY = 1;
-    glfwGetWindowContentScale(window, &scaleX, &scaleY);
-    float scale = scaleX > 0 ? scaleX : 1.0f;
 
     IMGUI_CHECKVERSION();
     ImGui::CreateContext();
     ImGuiIO& io = ImGui::GetIO();
     io.IniFilename = nullptr;
     io.ConfigFlags |= ImGuiConfigFlags_NavEnableKeyboard;
-
-    float size = 17.0f * scale;
-    ImFont* regular = loadFont(
-        {"C:\\Windows\\Fonts\\segoeui.ttf", "/System/Library/Fonts/Supplemental/Arial.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans.ttf",
-         "/usr/share/fonts/TTF/DejaVuSans.ttf", "/usr/share/fonts/dejavu-sans-fonts/DejaVuSans.ttf"},
-        size
-    );
-    if (!regular) {
-        ImFontConfig config;
-        config.SizePixels = 13.0f * scale;
-        regular = io.Fonts->AddFontDefault(&config);
-    }
-    ImFont* bold = loadFont(
-        {"C:\\Windows\\Fonts\\segoeuib.ttf", "/System/Library/Fonts/Supplemental/Arial Bold.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSans-Bold.ttf",
-         "/usr/share/fonts/TTF/DejaVuSans-Bold.ttf"},
-        size * 1.18f
-    );
-    ImFont* mono = loadFont(
-        {"C:\\Windows\\Fonts\\consola.ttf", "/System/Library/Fonts/Supplemental/Courier New.ttf", "/usr/share/fonts/truetype/dejavu/DejaVuSansMono.ttf",
-         "/usr/share/fonts/TTF/DejaVuSansMono.ttf"},
-        size * 0.88f
-    );
-    applyStyle(scale);
+    ui::setup(scale, density);
 
     ImGui_ImplGlfw_InitForOpenGL(window, true);
     ImGui_ImplOpenGL3_Init(glslVersion);
 
+    std::filesystem::path restart;
     {
         App app;
-        app.setFonts(regular, bold, mono);
         if (!page.empty()) {
             app.showPage(page);
         }
@@ -217,8 +178,9 @@ int main(int argc, char** argv)
         int idleFrames = 0;
 
         while (!glfwWindowShouldClose(window)) {
-            // Wake up regularly so build output keeps flowing while idle.
-            glfwWaitEventsTimeout(0.1);
+            // Wake up regularly so build output keeps flowing while idle, and
+            // more often while something on the page moves.
+            glfwWaitEventsTimeout(app.busy() ? 1.0 / 30 : 0.1);
             ++frames;
             ImGui_ImplOpenGL3_NewFrame();
             ImGui_ImplGlfw_NewFrame();
@@ -230,7 +192,7 @@ int main(int argc, char** argv)
             int width = 0, height = 0;
             glfwGetFramebufferSize(window, &width, &height);
             glViewport(0, 0, width, height);
-            glClearColor(0.055f, 0.06f, 0.07f, 1.0f);
+            glClearColor(ui::kBackground.x, ui::kBackground.y, ui::kBackground.z, 1.0f);
             glClear(GL_COLOR_BUFFER_BIT);
             ImGui_ImplOpenGL3_RenderDrawData(ImGui::GetDrawData());
             // Wait a few idle frames so scrolling and layout settle.
@@ -240,6 +202,10 @@ int main(int argc, char** argv)
                 break;
             }
             glfwSwapBuffers(window);
+            if (app.restartRequested()) {
+                restart = app.programPath();
+                break;
+            }
         }
     }
 
@@ -248,5 +214,9 @@ int main(int argc, char** argv)
     ImGui::DestroyContext();
     glfwDestroyWindow(window);
     glfwTerminate();
+    // After an update: the settings are saved, so the new program can start.
+    if (!restart.empty() && !startProgram(restart, {"--page", "updates"})) {
+        return 1;
+    }
     return 0;
 }
