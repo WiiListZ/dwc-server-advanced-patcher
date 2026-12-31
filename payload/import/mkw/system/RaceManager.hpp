@@ -7,6 +7,23 @@
 namespace wwfc::mkw
 {
 
+// The rules of the current mode (VS race, battle, ...). The game was built with
+// CodeWarrior, whose vtables start with two empty words.
+struct RaceMode {
+    struct VTable {
+        FILL(0x00, 0x08);
+        /* 0x08 */ bool (*canRaceEnd)(RaceMode* self);
+        // Finishes every local player that is still racing.
+        /* 0x0C */ void (*endLocalPlayers)(RaceMode* self);
+        /* 0x10 */ void (*update)(RaceMode* self);
+        FILL(0x14, 0x40);
+    };
+
+    static_assert(sizeof(VTable) == 0x40);
+
+    /* 0x00 */ const VTable* m_vtable;
+};
+
 class RaceManager
 {
 public:
@@ -35,9 +52,10 @@ public:
         FINISHED_TIME_ATTACK = 4,
     };
 
-    FILL(0x00, 0x14);
+    FILL(0x00, 0x10);
 
-    /* 0x14 */ Timer* m_timer;
+    /* 0x10 */ RaceMode* m_mode;
+    /* 0x14 */ Timer*    m_timer;
 
     FILL(0x18, 0x28);
 

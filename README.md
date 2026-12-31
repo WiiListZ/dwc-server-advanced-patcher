@@ -54,13 +54,12 @@ Every stage 2 payload is signed with the private key made by the build. Its publ
 
 Based on upstream payload **0.3.1** ([`0d9d7a6`](https://github.com/WiiLink24/wfc-patcher-wii/commit/0d9d7a6)), which includes every upstream security patch, such as the fix for the stack overflow in `DWCi_GPRecvBuddyMessageCallback`. This fork adds:
 
-- **Server-requested race end (Mario Kart Wii).** In the dwc-server-advanced panel, a moderator can choose **End race** on a room, and the server sends a QR2 match command (`0xFE`). The payload waits until the race has started, tries to show *"The server has decided. The race will conclude."*, and moves the race timer to the online time limit so the game ends the race. If the game puts the timer back, the payload applies it again. Each step is reported to the server as `wl:mkw_end_race`:
-  - `waiting_for_race`, `server_decision_message`, `server_decision_message_failed`, `native_timeout`;
-  - `finished` when the race has ended;
-  - `native_timeout_failed` after 15 seconds without an end;
+- **Server-requested race end (Mario Kart Wii).** In the dwc-server-advanced panel, a moderator can choose **End race** on a room, and the server sends a QR2 match command (`0xFE`). The payload waits until the race has started and then calls the same function the game uses when the outcome is decided. The game shows its own message (*"Results have been determined. The race has ended."*, in its own language), then the results, and goes on to the next course selection with the same players. Nobody is disconnected. Players without the payload finish by themselves: the game ends their race about 30 seconds after the first player has finished. Each step is reported to the server as `wl:mkw_end_race`:
+  - `waiting_for_race` when the race has not started yet;
+  - `race_decided` when the race has ended on this console;
+  - `finished` when the race is over for everyone;
+  - `end_failed` when the game did not run the request within 5 seconds;
   - `not_in_race` when the command arrives outside a race.
-
-  The panel shows these results. If the payload does not report `finished`, the server closes the player's connections to the room instead.
 - The message of the day is shown again whenever the server sends a new one.
 - `misc/generate-key.py` works with Python versions that need an explicit byte order.
 - `exploit/make-sbcm-patch.py` no longer crashes with a game filter (`-gRMCP`), and also accepts a full title ID (`-gRMCPD00`).

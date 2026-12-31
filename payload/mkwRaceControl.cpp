@@ -3,10 +3,9 @@
 #  include "import/mkw/system/RaceConfig.hpp"
 #  include "import/mkw/system/RaceManager.hpp"
 #  include "import/mkw/system/System.hpp"
-#  include "import/mkw/ui/page/MessagePopupPage.hpp"
-#  include "import/mkw/ui/section/SectionManager.hpp"
 #  include "mkwRaceControl.hpp"
 #  include "wwfcGPReport.hpp"
+#  include "wwfcLibC.hpp"
 
 namespace wwfc::mkw::RaceControl
 {
@@ -14,125 +13,118 @@ namespace wwfc::mkw::RaceControl
 namespace
 {
 
-constexpr u16 MESSAGE_WAIT_FRAMES        = 120;
-constexpr u16 NATIVE_TIMEOUT_WAIT_FRAMES = 900;
-constexpr u8  NATIVE_TIMEOUT_MAX_APPLIES = 8;
+// The command arrives on the network thread, but the race belongs to the main
+// thread. Tick() therefore only points the race mode at a copy of its vtable
+// whose update function is UpdateAndEndRace(). The game calls that on the main
+// thread, at the point where it ends races itself.
 
-bool s_endRaceRequested = false;
-u16  s_endRaceFrames    = 0;
-bool s_nativeTimeoutSet = false;
-u8   s_timeoutApplies   = 0;
-bool s_messageShown     = false;
-bool s_waitReported     = false;
+enum class EPhase : u8 {
+    // Nothing requested.
+    IDLE,
+    // Requested, waiting for the race to start.
+    REQUESTED,
+    // The next update of the race mode ends the race.
+    ARMED,
+    // The local players have finished, the others have not yet.
+    DECIDED,
+};
 
-bool PushServerDecisionMessage()
+// About five seconds: the game updates the race mode every frame.
+constexpr u16 ARMED_MAX_FRAMES = 300;
+
+volatile EPhase s_phase        = EPhase::IDLE;
+volatile bool   s_raceEnded    = false;
+bool            s_waitReported = false;
+u16             s_armedFrames  = 0;
+
+const RaceMode::VTable* s_originalVTable = nullptr;
+RaceMode::VTable        s_hookedVTable;
+
+void Report(const char* result)
 {
-    UI::SectionManager* sectionManager = UI::SectionManager::Instance();
-    if (sectionManager == nullptr) {
-        return false;
-    }
-
-    UI::Section* section = sectionManager->currentSection();
-    if (section == nullptr) {
-        return false;
-    }
-
-    UI::MessagePopupPage* messagePopupPage =
-        section->getPage<UI::MessagePopupPage>(UI::EPageID::POPUP_MESSAGE);
-    if (messagePopupPage == nullptr) {
-        return false;
-    }
-
-    static const wchar_t s_serverDecisionMessage[] =
-        L"The server has decided.\n"
-        L"The race will conclude.";
-
-    UI::FormatParam formatParam{};
-    formatParam.strings[0] = s_serverDecisionMessage;
-
-    messagePopupPage->reset();
-    messagePopupPage->setWindowMessage(0x19CA, &formatParam);
-
-    static const UI::EPageID racePages[] = {
-        UI::EPageID::WIFI_RACE_1P,
-        UI::EPageID::WIFI_RACE_2P,
-        UI::EPageID::WIFI_FRIEND_RACE,
-        UI::EPageID::WIFI_FRIEND_TEAM_RACE,
-    };
-
-    for (UI::EPageID racePageId : racePages) {
-        UI::Page* racePage = section->getPage<UI::Page>(racePageId);
-        if (racePage == nullptr) {
-            continue;
-        }
-
-        racePage->push(UI::EPageID::POPUP_MESSAGE, UI::Page::ENextType::FORWARD);
-        return true;
-    }
-
-    return false;
+    GPReport::Report("wl:mkw_end_race", result);
 }
 
-void ClearRequest()
+void SetPhase(EPhase phase)
 {
-    s_endRaceRequested = false;
-    s_endRaceFrames    = 0;
-    s_nativeTimeoutSet = false;
-    s_timeoutApplies   = 0;
-    s_messageShown     = false;
-    s_waitReported     = false;
+    s_phase       = phase;
+    s_armedFrames = 0;
 }
 
-// Puts the race timer just before the online time limit so the game ends
-// the race by itself.
-void ApplyNativeTimeout(Time& raceTime)
+void UpdateAndEndRace(RaceMode* mode)
 {
-    raceTime.m_minutes      = 5;
-    raceTime.m_seconds      = 59;
-    raceTime.m_milliseconds = 900;
-    raceTime.m_valid        = true;
-    ++s_timeoutApplies;
+    mode->m_vtable = s_originalVTable;
+
+    RaceManager* raceManager = RaceManager::Instance();
+    if (s_phase == EPhase::ARMED && raceManager != nullptr && raceManager->m_mode == mode &&
+        raceManager->m_state == RaceManager::EState::RACE) {
+        // This is what the game calls when the outcome is decided. It shows
+        // "Results have been determined. The race has ended." in the language of
+        // the game, estimates the times and goes on to the results.
+        mode->m_vtable->endLocalPlayers(mode);
+        s_raceEnded = true;
+    }
+
+    mode->m_vtable->update(mode);
+}
+
+void Arm(RaceMode* mode)
+{
+    if (mode->m_vtable != &s_hookedVTable) {
+        s_originalVTable = mode->m_vtable;
+        std::memcpy(&s_hookedVTable, s_originalVTable, sizeof(s_hookedVTable));
+        s_hookedVTable.update = UpdateAndEndRace;
+    }
+
+    s_raceEnded = false;
+    SetPhase(EPhase::ARMED);
+    // The main thread may run at any time from here on, so this comes last.
+    asm volatile("" : : : "memory");
+    mode->m_vtable = &s_hookedVTable;
+}
+
+bool IsInOnlineRace()
+{
+    if (!System::Instance().isCurrentSceneID(Scene::ESceneID::RACE)) {
+        return false;
+    }
+
+    RaceConfig& config = RaceConfigManager::Instance()->getConfig();
+    return config.isWifiVSRace() || config.isWifiBattle();
 }
 
 } // namespace
 
 void RequestEndRace()
 {
-    ClearRequest();
-    s_endRaceRequested = true;
+    // Asking again is harmless: players that have finished are left alone.
+    s_waitReported = false;
+    SetPhase(EPhase::REQUESTED);
 }
 
 void Tick()
 {
-    if (!s_endRaceRequested) {
+    if (s_phase == EPhase::IDLE) {
         return;
     }
 
-    if (!System::Instance().isCurrentSceneID(Scene::ESceneID::RACE)) {
-        GPReport::Report("wl:mkw_end_race", "not_in_race");
-        ClearRequest();
-        return;
-    }
-
-    RaceConfig& config = RaceConfigManager::Instance()->getConfig();
-    if (!config.isWifiVSRace() && !config.isWifiBattle()) {
-        GPReport::Report("wl:mkw_end_race", "not_in_race");
-        ClearRequest();
+    if (!IsInOnlineRace()) {
+        Report("not_in_race");
+        SetPhase(EPhase::IDLE);
         return;
     }
 
     RaceManager* raceManager = RaceManager::Instance();
-    if (raceManager == nullptr || raceManager->m_timer == nullptr) {
+    if (raceManager == nullptr || raceManager->m_mode == nullptr) {
         return;
     }
 
     switch (raceManager->m_state) {
     case RaceManager::EState::INTRO:
     case RaceManager::EState::COUNTDOWN:
-        // The game resets the race timer when the race starts, so wait for it.
         if (!s_waitReported) {
             s_waitReported = true;
-            GPReport::Report("wl:mkw_end_race", "waiting_for_race");
+            Report("waiting_for_race");
         }
         return;
 
@@ -141,45 +133,29 @@ void Tick()
 
     case RaceManager::EState::FINISHED:
     case RaceManager::EState::FINISHED_TIME_ATTACK:
-        GPReport::Report("wl:mkw_end_race", "finished");
-        ClearRequest();
+        Report("finished");
+        SetPhase(EPhase::IDLE);
         return;
     }
 
-    if (!s_messageShown) {
-        s_messageShown  = true;
-        s_endRaceFrames = 0;
-        GPReport::Report(
-            "wl:mkw_end_race",
-            PushServerDecisionMessage() ? "server_decision_message" :
-                                          "server_decision_message_failed"
-        );
+    switch (s_phase) {
+    case EPhase::REQUESTED:
+        Arm(raceManager->m_mode);
         return;
-    }
 
-    if (s_endRaceFrames < MESSAGE_WAIT_FRAMES && !s_nativeTimeoutSet) {
-        ++s_endRaceFrames;
+    case EPhase::ARMED:
+        if (s_raceEnded) {
+            Report("race_decided");
+            SetPhase(EPhase::DECIDED);
+        } else if (++s_armedFrames >= ARMED_MAX_FRAMES) {
+            Report("end_failed");
+            SetPhase(EPhase::IDLE);
+        }
         return;
-    }
 
-    Time& raceTime = raceManager->m_timer->m_time[0];
-    if (!s_nativeTimeoutSet) {
-        ApplyNativeTimeout(raceTime);
-        s_nativeTimeoutSet = true;
-        s_endRaceFrames    = 0;
-        GPReport::Report("wl:mkw_end_race", "native_timeout");
+    case EPhase::IDLE:
+    case EPhase::DECIDED:
         return;
-    }
-
-    // Something set the timer back: apply the timeout again, a few times.
-    if (raceTime.m_minutes < 5 && s_timeoutApplies < NATIVE_TIMEOUT_MAX_APPLIES) {
-        ApplyNativeTimeout(raceTime);
-    }
-
-    if (++s_endRaceFrames >= NATIVE_TIMEOUT_WAIT_FRAMES) {
-        // The server closes the peer links when the race does not end.
-        GPReport::Report("wl:mkw_end_race", "native_timeout_failed");
-        ClearRequest();
     }
 }
 
